@@ -1,0 +1,2381 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Mock VTOP</title>
+    <!--
+        Self-check for scripts/automator.js: open this file directly in Chrome (file://).
+        It fakes the VTOP registration pages (selectors as automator.js expects them), loads the real
+        engine with a stubbed chrome.runtime, runs FFCS Mode and Seat Sniper scenarios and prints PASS/FAIL.
+        The fake markup is an assumption about VTOP; a change on the real site will not show up here.
+    -->
+    <style>
+        body { font-family: monospace; }
+        .blockUI { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.05); }
+        .sweet-alert { display: none; position: fixed; top: 30%; left: 30%; background: #fff; border: 1px solid #000; padding: 12px; }
+        #results { white-space: pre-wrap; border-top: 1px solid #000; margin-top: 12px; padding-top: 8px; }
+    </style>
+</head>
+
+<body>
+    <!-- Static page text that the old body-text success check mistook for a registration result -->
+    <nav>Registered Courses | Registration Success Report</nav>
+    <!-- Like VTOP, Home sits in the header on every page, outside #page-wrapper -->
+    <form id="mainPageForm"><span class="btn" onclick="viewRegOption()">Home</span> <span class="btn" onclick="modifySlots();">View / Modify</span></form>
+    <div id="page-wrapper"></div>
+    <div class="sweet-alert">
+        <h2></h2>
+        <p></p>
+        <div class="sa-confirm-button-container"><button class="confirm" onclick="closeAlert()">OK</button></div>
+    </div>
+    <pre id="results">Running...</pre>
+
+    <script>
+        // ---- Stub chrome.runtime / chrome.storage so automator.js and gmail-otp.js run as plain page scripts ----
+        // gmail(message): what the background half of gmail-otp.js answers ({ mailbox, code } or { error })
+        window.harness = { listeners: [], sent: [], onSend: null, storage: {}, local: {}, storageListeners: [], gmail: () => ({ mailbox: '', code: null }) };
+        const chromeStub = {
+                runtime: {
+                    id: 'ffcs-mock', // gone in a page whose overlay outlived an extension reload
+                    sendMessage(message) {
+                        harness.sent.push(message);
+                        if (harness.onSend) harness.onSend(message);
+                        if (harness.reply) { const reply = harness.reply(message); if (reply !== undefined) return Promise.resolve(reply); }
+                        if (message.type === 'GMAIL_OTP') return Promise.resolve(harness.gmail(message));
+                        return Promise.resolve();
+                    },
+                    onMessage: { addListener: listener => harness.listeners.push(listener) }
+                },
+                storage: {
+                    sync: {
+                        get: async () => ({ ...harness.storage }),
+                        // Like Chrome: every context (each overlay, "tab") hears about values that really changed
+                        set: async values => {
+                            const changes = {};
+                            for (const [key, value] of Object.entries(values)) {
+                                if (JSON.stringify(harness.storage[key]) !== JSON.stringify(value)) changes[key] = { oldValue: harness.storage[key], newValue: value };
+                            }
+                            Object.assign(harness.storage, values);
+                            if (Object.keys(changes).length) harness.storageListeners.forEach(listener => listener(changes, 'sync'));
+                        }
+                    },
+                    local: {
+                        get: async () => ({ ...harness.local }),
+                        set: async values => Object.assign(harness.local, values),
+                        remove: async keys => [].concat(keys).forEach(key => delete harness.local[key])
+                    },
+                    onChanged: { addListener: listener => harness.storageListeners.push(listener) }
+                }
+        };
+        try {
+            Object.defineProperty(window, 'chrome', { configurable: true, writable: true, value: chromeStub });
+        } catch {
+            Object.assign(window.chrome, chromeStub); // headless Chrome's own window.chrome can't be replaced
+        }
+
+        // ---- Fake VTOP ----
+        const COURSES = {
+            PC: [
+                [
+                    { id: 'C1', code: 'CSI2006', name: 'Microprocessor and Interfacing', type: 'ETL' },
+                    { id: 'C2', code: 'CSE1001', name: 'Problem Solving - Programming', type: 'TH' }
+                ],
+                [
+                    { id: 'C3', code: 'CSE3002', name: 'Internet Lab', type: 'LO' }
+                ]
+            ],
+            UC: [[
+                { id: 'C4', code: 'HUM1021', name: 'Ethics', type: 'TH' },
+                // Proceed is refused with a dialog (seen on VTOP's add/drop for a course taken before)
+                { id: 'C7', code: 'CSE2001', name: 'Graded Before', type: 'TH' },
+                // Slot clash scenarios: a theory in E1 or G1; an ETL whose first class's lab is L13+L14
+                { id: 'C8', code: 'CSE2002', name: 'Two Slots', type: 'TH' },
+                { id: 'C9', code: 'CSE3009', name: 'Two Classes', type: 'ETL' },
+                // Rows with VTOP's hidden clash data: A1+TA1 meets lab L1/L2, B1+TB1 meets lab L13/L14
+                { id: 'C10', code: 'CSE2003', name: 'Clash Data', type: 'TH' },
+                // VTOP's own checks: an ETP that needs its project slot, a lab-only course in the main radio group,
+                // an ETP whose project is full
+                { id: 'C11', code: 'CSE4011', name: 'Theory and Project', type: 'ETP' },
+                { id: 'C12', code: 'CSE3012', name: 'Lab Only Main Table', type: 'LO' },
+                { id: 'C13', code: 'CSE4012', name: 'Project Full', type: 'ETP' }
+            ]],
+            COMP: [[{ id: 'C5', code: 'STS4022', name: 'Enhancing Programming Ability', type: 'SS' }]],
+            // B.Tech theory + lab pair: both rows open the same theory + lab registration page
+            DC: [[
+                { id: 'C6', code: 'BECE204L', name: 'Microprocessors and Microcontrollers', type: 'TH' },
+                { id: 'C6', code: 'BECE204P', name: 'Microprocessors and Microcontrollers Lab', type: 'LO' }
+            ]],
+            // vtopreg, as seen live (codes, names, faculty and class numbers made up): an ETL whose labs are all
+            // listed until a theory is picked, and a TH whose name has no space before its dash ("Name- TH")
+            OE: [[
+                { id: 'C14', code: 'BXYZ103', name: 'Fictional Language Lab', type: 'ETL' },
+                { id: 'C15', code: 'BXYZ330L', name: 'Fictional Ledger Systems', type: 'TH', tight: true },
+                { id: 'C16', code: 'BXYZ216L', name: 'Fictional Humanities', type: 'TH' },
+                { id: 'C17', code: 'BXYZ203E', name: 'Fictional Systems Lab', type: 'TH' }
+            ]]
+        };
+        // Category pages: the older one, and vtopreg's add/drop one as seen live (value: label)
+        const CATEGORIES = {
+            // PE comes first and its label contains "PC": a label-substring match would pick it for "PC"
+            COMP: 'Compulsory Course', PE: 'Programme Elective (PC related)', PC: 'Programme Core', UC: 'University Core', DC: 'Discipline Core'
+        };
+        const VTOPREG_CATEGORIES = {
+            COMP: 'Compulsory Course', FC: 'Foundation Core', DLES: 'Discipline-linked Engineering Sciences', DC: 'Discipline Core',
+            SPE: 'Specialization Elective', PI: 'Projects and Internship', OE: 'Open Elective', BC: 'Bridge Course',
+            NGCR: 'Non-graded Core Requirement', CBCSACE: 'CBCS to ACE Course Equivalence', RR: 'Re - Registration', CBCSMIN: 'Minor'
+        };
+        const G = n => `GEN/VL20269900${n}`; // vtopreg's class number shape
+        const REG = {
+            C1: {
+                theory: [
+                    { cls: 'T1', slot: 'A1', faculty: 'VIVEK S', seats: () => 0 },
+                    { cls: 'T2', slot: 'B1', faculty: 'KUMAR R', seats: () => 5 }
+                ],
+                // ETL labs only appear after a theory click (loaded per theory class); faculty differs from theory
+                labsFor: { T1: [{ cls: 'L1', slot: 'L1+L2', faculty: 'VIVEK S', seats: () => 3 }], T2: [{ cls: 'L2', slot: 'L31+L32', faculty: 'ANITHA M', seats: () => 2 }] }
+            },
+            C2: {
+                theory: [
+                    { cls: 'T3', slot: 'C1', faculty: 'MEENA K', seats: () => 2, clash: true },
+                    { cls: 'T4', slot: 'D1', faculty: 'RAJ P', seats: () => 3 }
+                ]
+            },
+            C3: { labs: [{ cls: 'L5', slot: 'L5+L6', faculty: 'RAVI', seats: opens => mock.loSeats(opens) }] },
+            C4: { theory: [{ cls: 'T5', slot: 'E1', faculty: 'ANY', seats: () => 9 }] },
+            // Soft Skill: same faculty on every row, only slot + venue tell them apart (rows as on VTOP)
+            C5: {
+                theory: [
+                    { cls: 'S1', slot: 'D2+TD2', venue: 'SJT404', faculty: 'FACE (APT)', seats: () => 70 },
+                    { cls: 'S2', slot: 'D1+TD1', venue: 'SJT405', faculty: 'FACE (APT)', seats: () => 69 },
+                    { cls: 'S3', slot: 'D1+TD1', venue: 'SJT403', faculty: 'FACE (APT)', seats: () => 68 },
+                    { cls: 'S4', slot: 'D1+TD1', venue: 'SJT404', faculty: 'FACE (APT)', seats: () => 68 },
+                    { cls: 'S5', slot: 'D2+TD2', venue: 'SJT403', faculty: 'FACE (APT)', seats: () => 68 }
+                ]
+            },
+            // TH+LO (rows as on VTOP): every faculty's labs at first; a theory click re-renders the whole page
+            // (viewCorrespondingCourse) with only that class's labs and, worst case, the theory radio unticked
+            C6: {
+                pair: true,
+                theory: [
+                    { cls: 'T6', slot: 'F1+TF1', venue: 'PRP134', faculty: 'KAVYA S', seats: () => 70 },
+                    { cls: 'T7', slot: 'F2+TF2', venue: 'PRP134', faculty: 'SURESH BABU  N', seats: () => 68 },
+                    { cls: 'T8', slot: 'F1+TF1', venue: 'PRP238', faculty: 'SURESH BABU  N', seats: () => 67 }
+                ],
+                labs: [
+                    { cls: 'L41', slot: 'L41+L42', venue: 'PRP108', faculty: 'KAVYA S', seats: () => 35 },
+                    { cls: 'L11', slot: 'L11+L12', venue: 'PRP108', faculty: 'SURESH BABU  N', seats: () => 34 },
+                    { cls: 'L23', slot: 'L23+L24', venue: 'PRP108', faculty: 'SURESH BABU  N', seats: () => 34 }
+                ],
+                labsFor: { T6: ['L41'], T7: ['L11', 'L23'], T8: ['L11', 'L23'] }
+            },
+            C8: {
+                theory: [
+                    { cls: 'T9', slot: 'E1+TE1', faculty: 'ASHA R', seats: () => 5 },
+                    { cls: 'T10', slot: 'G1+TG1', faculty: 'ASHA R', seats: () => 5 }
+                ]
+            },
+            C9: {
+                theory: [
+                    { cls: 'T11', slot: 'C2+TC2', faculty: 'RAVI K', seats: () => 5 },
+                    { cls: 'T12', slot: 'D2+TD2', faculty: 'RAVI K', seats: () => 5 }
+                ],
+                labsFor: { T11: [{ cls: 'L13', slot: 'L13+L14', faculty: 'RAVI K', seats: () => 4 }], T12: [{ cls: 'L45', slot: 'L45+L46', faculty: 'RAVI K', seats: () => 4 }] }
+            },
+            C11: {
+                theory: [{ cls: 'T15', slot: 'A2+TA2', faculty: 'NAVEEN', seats: () => 5 }],
+                projects: [
+                    { cls: 'P2', slot: 'NIL', venue: 'PRJ', faculty: 'OTHER K', seats: () => 3 },
+                    { cls: 'P1', slot: 'NIL', venue: 'PRJ', faculty: 'NAVEEN', seats: () => 3 }
+                ]
+            },
+            // VTOP lists a lab-only course's rows in its main group (classnbr1), as its Register check expects
+            C12: { theory: [{ cls: 'L33', slot: 'L33+L34', venue: 'SJT-LAB', faculty: 'PRIYA', seats: () => 6 }], loMain: true },
+            C13: {
+                theory: [{ cls: 'T16', slot: 'B2+TB2', faculty: 'NAVEEN', seats: () => 5 }],
+                projects: [{ cls: 'P3', slot: 'NIL', venue: 'PRJ', faculty: 'NAVEEN', seats: () => 0 }]
+            },
+            C10: {
+                theory: [
+                    { cls: 'T13', slot: 'A1+TA1', faculty: 'MEERA J', seats: () => 6, clashSlots: 'A1,TA1,L1,L2' },
+                    { cls: 'T14', slot: 'B1+TB1', faculty: 'MEERA J', seats: () => 6, clashSlots: 'B1,TB1,L13,L14' }
+                ]
+            },
+            // vtopreg ETL: every faculty's labs at first, a theory click re-renders the page with only its labs; a full
+            // lab says "Full" and has no radio; clash data is "/"-separated (here G2's names L5, which it doesn't meet
+            // in time, so only the clash data can pass it over); the only course option is RGA
+            C14: {
+                pair: true, option: 'RGA',
+                theory: [
+                    { cls: G('0101'), slot: 'G2+TG2', venue: 'SJT501', faculty: 'ANAND P', seats: () => 40, clashSlots: 'G2/TG2/L5/L6' },
+                    { cls: G('0102'), slot: 'A1+TA1', venue: 'SJT502', faculty: 'BINDU R', seats: () => 38, clashSlots: 'A1/TA1/L1/L2' }
+                ],
+                labs: [
+                    { cls: G('0201'), slot: 'L31+L32', venue: 'SJT318', faculty: 'ANAND P', full: true },
+                    { cls: G('0202'), slot: 'L49+L50', venue: 'SJT318', faculty: 'ANAND P', seats: () => 12 },
+                    { cls: G('0203'), slot: 'L45+L46', venue: 'SJT319', faculty: 'BINDU R', seats: () => 15 }
+                ],
+                labsFor: { [G('0101')]: [G('0201'), G('0202')], [G('0102')]: [G('0203')] }
+            },
+            C15: { theory: [{ cls: G('0301'), slot: 'A2+TA2', venue: 'SJT503', faculty: 'CHITRA M', seats: () => 26 }] },
+            // A course taken before: grade improvement, whose course option VTOP sets itself (hidden GI, no radio)
+            C17: { option: 'GI', theory: [{ cls: G('0401'), slot: 'B2+TB2', venue: 'SJT504', faculty: 'DEEPA K', seats: () => 20 }] }
+        };
+
+        // A class id's slot, for the View / Modify page
+        const facultyOfClass = cls => {
+            for (const reg of Object.values(REG)) {
+                const found = [...(reg.theory || []), ...(reg.labs || [])].find(option => option.cls === cls);
+                if (found) return found.faculty;
+            }
+            return 'FACULTY';
+        };
+        function slotOfClass(cls) {
+            for (const reg of Object.values(REG)) {
+                const all = [...(reg.theory || []), ...(reg.labs || []), ...Object.values(reg.labsFor || {}).flat().filter(o => typeof o === 'object')];
+                const found = all.find(option => option.cls === cls);
+                if (found) return found.slot;
+            }
+            return '';
+        }
+
+        // Courses whose Proceed VTOP answers with a dialog over the same list instead of the registration page
+        const REFUSED = {
+            C7: 'Registration under grade improvement is not permitted now.',
+            C16: 'You are not permitted to register since you have already earned the required number of credits' // vtopreg
+        };
+
+        const mock = {};
+        function resetMock(overrides = {}) {
+            Object.assign(mock, {
+                category: null, courseId: null, opens: {}, registerCalls: 0, requests: [],
+                registered: {}, loSeats: () => 2, onAlertClose: null, fail: {}, error: {}, unknown: {}, expired: {}, failed: [], compAutoHome: false, viewModifyNeedsClick: false,
+                categories: CATEGORIES, opened: [], courseOption: {}, proceedAs: {}, // category values opened, course option registered with
+                timetable: [] // courses registered before, outside COURSES: [{ code, slot }]
+            }, overrides);
+            document.querySelectorAll('.blockUI').forEach(el => el.remove());
+            document.querySelector('.sweet-alert').style.display = 'none';
+            showCategory();
+        }
+
+        function render(html) {
+            document.getElementById('page-wrapper').innerHTML = html;
+        }
+
+        // Like VTOP's $.ajax + blockUI: the response is rendered, then the loader fades out for 400 ms.
+        // A request listed in mock.fail never answers and its loader stays up (VTOP has no error handler);
+        // 'register' is lost after the server already registered the course.
+        // A request listed in mock.error fails (e.g. VTOP answers 500): jQuery fires ajaxError, the loader stays up.
+        function ajax(done, name = '') {
+            mock.requests.push(name);
+            const loader = document.createElement('div');
+            loader.className = 'blockUI';
+            document.body.appendChild(loader);
+            setTimeout(() => {
+                if (mock.error[name] > 0) {
+                    mock.error[name]--;
+                    mock.failed.push(`${name}:error`);
+                    ajaxErrorHandlers.forEach(handler => handler());
+                    return;
+                }
+                if (mock.fail[name] > 0) {
+                    mock.fail[name]--;
+                    mock.failed.push(name);
+                    if (name === 'register') done(true);
+                    return;
+                }
+                if (mock.expired[name] > 0) {
+                    // VTOP signed the student out: its session-expired page instead of the answer
+                    mock.expired[name]--;
+                    mock.failed.push(`${name}:expired`);
+                    render('<h2>Your session has expired!</h2><ul><li>The session will expire automatically, due to inactivity on the page</li></ul><button>Sign In</button>');
+                    setTimeout(() => loader.remove(), 400);
+                    return;
+                }
+                if (mock.unknown[name] > 0) {
+                    // Request answers with a page the engine doesn't recognise
+                    mock.unknown[name]--;
+                    mock.failed.push(`${name}:unknown`);
+                    render('<div>Something went wrong, please try again</div>');
+                    setTimeout(() => loader.remove(), 400);
+                    return;
+                }
+                done();
+                setTimeout(() => loader.remove(), 400);
+            }, 60);
+        }
+
+        // Markup as on vtopreg: each option a p.radio-check holding the radio and its label text
+        function showCategory() {
+            const options = Object.entries(mock.categories).map(([value, label], i) => `
+                <p class="radio-check"><input id="registrationOption${i}" class="radio-btn" name="registrationOption" type="radio" value="${value}"> ${label}</p>`).join('');
+            render(`<div class="container"><form id="registrationOptionForm"><div class="reg-box">
+                <h3>Course Registration Option</h3>${options}<div id="info"></div>
+                <button class="btn btn-primary" type="button" onclick="viewRegistrationOption(this)">Proceed</button></div></form></div>`);
+        }
+
+        // Like VTOP, every page of the list is rendered at once (pageDivId1..N); getResults2 only toggles them.
+        // Rows as on vtopreg: code, name and type in spans, 8 columns, Proceed carrying data-parameter1..4
+        function showList(category) {
+            mock.courseId = null;
+            mock.category = category;
+            const pages = COURSES[category] || [[]];
+            const pageDivs = pages.map((courses, i) => {
+                const rows = courses.map(c => `
+                    <tr class="course-row"><td><span>${c.code}</span> - <span>${c.name}</span>${c.tight ? '' : ' '}- <span>${c.type}</span><br><br></td>
+                    <td><span>3 0 0 0</span></td><td><span>3</span></td><td>NIL</td><td>NIL</td><td>NIL</td>
+                    <td><span>${mock.registered[c.code] ? 'Registered' : '-'}</span></td>
+                    <td>${mock.registered[c.code] ? '' : `<button class="btn-warning w3-btn w3-btn-blue" type="button" data-parameter1="${c.id}" data-parameter2="101" data-parameter3="1" data-parameter4="GENR"
+                        onclick="javascript: callCourseRegistration(this.getAttribute('data-parameter1'), this.getAttribute('data-parameter2'), this.getAttribute('data-parameter3'), this.getAttribute('data-parameter4'), this)">Proceed</button>`}</td></tr>`).join('');
+                return `<div id="pageDivId${i + 1}" name="pageDivId${i + 1}" style="display: ${i === 0 ? 'block' : 'none'}"><div class="table-responsive">
+                    <table class="w3-table-all w3-card-4 w3-hoverable"><thead><tr class="w3-blue"><th>COURSE DETAIL</th><th>L T P J</th><th>CREDIT</th>
+                    <th>PRE-REQUISITE</th><th>CO-REQUISITE</th><th>ANTI-REQUISITE</th><th>STATUS</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+            }).join('');
+            const link = (page, text) => `<a class="pageLink" href="javascript: getResults2('10','${page}','0','NO')">${text}</a>`;
+            const links = pages.map((_, i) => `<li id="pgNoLiId2_${i + 1}" class="${i === 0 ? 'active pointer-disabled' : ''}">${link(i + 1, i + 1)}</li>`).join('');
+            // Like VTOP: registered rows have an empty last cell (no Proceed button)
+            render(`<form id="courseListForm">
+                <input type="hidden" name="selectedPageSize" value="10"><input type="hidden" name="pageNo" value="1">
+                <input type="hidden" name="srhType" value=""><input type="hidden" name="srhValue" value=""><input type="hidden" name="totalPage" value="${pages.length}">
+                <div id="cclistfrag"><div><input id="courseSearchInput1" type="text" placeholder="Search"></div>
+                ${pageDivs}
+                <label id="noSearchResult" style="display: none">No matching courses found</label>
+                <div id="pageNoFrag1" class="row"><div class="pagination-centered">
+                <ul id="pagination" class="pagination"><li class="disabled"><a>&laquo;</a></li>${links}<li class="${pages.length > 1 ? '' : 'disabled'}">${link(2, '&raquo;')}</li></ul></div></div>
+                <button type="button" onclick="viewRegOption()">Go Back</button></div></form>`);
+        }
+
+        // As on vtopreg: the hidden clash data sits in the row itself (before a theory's radio cell, after a lab's);
+        // a row without seats says "Full" and has no radio
+        function optionRows(name, options, opens) {
+            return options.map(o => {
+                const clash = o.clashSlots ? `<input type="hidden" name="${name === 'classnbr1' ? 'clashSlots1' : 'clashSlots2'}" value="${o.clashSlots}">` : '';
+                const radio = `<td>${o.full ? 'Full' : `<input type="radio" name="${name}" value="${o.cls}" ${name === 'classnbr1' ? 'onclick="theoryClicked(this)"' : ''}> <span>${o.seats(opens)}</span>`}</td>`;
+                return `<tr><td>${o.slot}</td><td>${o.venue || `SJT-${o.cls}`}</td><td>${o.faculty}</td>${name === 'classnbr1' ? clash + radio : radio + clash}</tr>`;
+            }).join('');
+        }
+
+        function showRegistration(id, labs = REG[id].labs) {
+            mock.courseId = id;
+            mock.opens[id] = (mock.opens[id] || 0) + 1;
+            const reg = REG[id];
+            const course = Object.values(COURSES).flat(2).find(c => c.id === id);
+            const section = (title, cols, rows) => rows.length ? `<tr><td colspan="${cols}"><div>${title}</div></td></tr>` : '';
+            // Course option as on vtopreg: a Regular radio (RGR, or for some courses only RGA), or for a grade
+            // improvement no radio, only a hidden CourseOption GI outside the table
+            const radioOption = (value, text, onclick = '') => `<div><input type="hidden" name="courseFlag" value="1"><div><div class="left-sec">
+                <input type="radio" id="CourseOption" class="radio-btn" name="CourseOption" value="${value}" ${onclick}> ${text}<br></div></div></div>`;
+            const option = reg.option === 'GI' ? '<div>Grade Improvement course</div>'
+                : reg.option === 'RGA' ? radioOption('RGA', 'Regular (Additional) (Need Payment)')
+                : radioOption('RGR', 'Regular', 'onclick="enablecourseOption(this)"');
+            render(`<form id="regForm">
+                <table class="w3-table-all"><thead><tr><th>COURSE DETAIL</th><th>L T P J C</th><th>Course Type (Eligible Components)</th><th>Course Category</th></tr></thead>
+                <tbody><tr><td>${course.code} - ${course.name}</td><td>2 0 2 0 3</td><td>${course.type}</td><td>${mock.categories[mock.category] || ''}</td></tr></tbody></table>
+                <input type="hidden" name="courseCodehid" value="${course.code}"><input type="hidden" name="courseTypehid" value="${course.type}">
+                <table class="w3-table-all"><thead><tr><th>Slot</th><th>Venue</th><th>Faculty</th><th>Available</th></tr>
+                ${section(course.type === 'TH' ? 'Theory Slots' : 'Embedded Theory Slots', 5, reg.theory || [])}</thead>
+                <tbody id="theory">${optionRows('classnbr1', reg.theory || [], mock.opens[id])}</tbody>
+                <tbody>${section('Lab Slots', 6, labs || [])}</tbody>
+                <tbody id="labs">${optionRows('classnbr2', labs || [], mock.opens[id])}</tbody>
+                <tbody id="projects">${optionRows('classnbr3', reg.projects || [], mock.opens[id])}</tbody></table>
+                <table class="w3-table-all"><tr><td colspan="2">Course Option</td><td colspan="7">${option}</td></tr></table>
+                ${reg.option === 'GI' ? '<input type="hidden" id="CourseOption" name="CourseOption" value="GI"><input type="hidden" id="subCourseOption" name="subCourseOption" value="">' : ''}
+                <button type="button" onclick="javascript: registerCourse()">Register</button> <button type="button" onclick="goBack()">Go Back</button></form>`);
+        }
+        function enablecourseOption() {}
+
+        function showAlert(title, text, onClose) {
+            const box = document.querySelector('.sweet-alert');
+            box.querySelector('h2').textContent = title;
+            box.querySelector('p').textContent = text;
+            box.style.display = 'block';
+            mock.onAlertClose = onClose;
+        }
+
+        // Page handlers (called from inline onclick, as on VTOP)
+        function viewRegistrationOption() {
+            const checked = document.querySelector('input[name="registrationOption"]:checked');
+            mock.opened.push(checked.value);
+            // vtopreg, for a category with nothing for you: the category page again, under a dialog
+            if (mock.categories === VTOPREG_CATEGORIES && !COURSES[checked.value]) {
+                return ajax(() => { showCategory(); showAlert('Course Not Available/ Allotted', ''); }, 'category');
+            }
+            ajax(() => showList(checked.value), 'category');
+        }
+        function viewRegOption() { ajax(showCategory, 'home'); }
+        // View / Modify as on VTOP: one row per registered component, with its slot
+        function viewModifyHtml() {
+            const rows = [
+                ...mock.timetable,
+                ...Object.entries(mock.registered).flatMap(([code, classes]) => classes.split('+').map(cls => ({ code, slot: slotOfClass(cls), faculty: facultyOfClass(cls) })))
+            ].map(row => `<tr><td>${row.code} -Some Course - Theory Only</td><td>3.0</td><td>${row.category || 'Discipline Core'}</td><td>Regular</td><td>VL2026-${row.code}</td>
+                <td>${row.slot}</td><td>${row.faculty || 'FACULTY'} - 10001</td><td>Registered and Approved</td><td><button type="button" onclick="editRegisteredSlots('${row.code}')">Modify</button></td>
+                <td>${row.noDelete ? '-NA-' : `<button type="button" data-parameter1="${courseByCode(row.code)?.id || `VL_${row.code}`}" onclick="javascript:processDeleteCourseRegistration(this.getAttribute('data-parameter1'), this)">Delete</button>`}</td></tr>`).join('');
+            // Columns as on vtopreg; a second table (registered credits) follows it
+            return `<h3>Modify Slot/Delete - Registered Course(s)</h3><div class="table-responsive"><table class="w3-table-all"><thead>
+                <tr><th>Course Details</th><th>Credit</th><th>Course Category</th><th>Course Option</th><th>Class Detail</th><th>Slot</th><th>Faculty</th><th>Status</th><th>Modify</th><th>Delete</th></tr></thead>
+                <tbody>${rows}</tbody></table></div>
+                <table class="w3-table-all"><tr><th>Registered Credit(s)</th><th>Maximum Credit(s)</th></tr><tr><td>20</td><td>27</td></tr></table>`;
+        }
+        // Deleting a course as on vtopreg (recorded on the live site): Delete opens "Delete Registered Course(s)" with
+        // "Do you want to delete above mentioned course ?" Yes / No; Yes emails a code and shows its prefix and box with
+        // Confirm / Cancel; Confirm (5 characters, else VTOP's own dialog) deletes and shows View / Modify under
+        // "Selected course successfully deleted."; No and Cancel go back to View / Modify
+        function deletePageHtml(code, otp) {
+            return `<form role="form" name="DeleteConfirmation" id="DeleteConfirmation" method="post" autocomplete="off">
+                <h3>Delete Registered Course(s)</h3><input type="hidden" name="courseId" value="${code}"><input type="hidden" name="deleteAllowStatus" value="1">
+                <table class="w3-table-all"><tr><th>Course Code</th><th>Course Title</th><th>Course Type</th><th>Slot</th><th>Faculty</th></tr>
+                <tr><td>${code}</td><td>Some Course</td><td>Theory Only</td><td>-</td><td>-</td></tr></table>
+                ${otp ? `<table><tbody><tr><td><b>Email OTP</b></td><td><span style="font-weight: bold;">XQZ - </span></td>
+                    <td><input type="text" class="form-control" name="mailOTP" id="mailOTP" maxlength="5"></td></tr></tbody></table>
+                    <button type="button" onclick="javascript: processDeleteConfirmationCourseRegistration()">Confirm</button>
+                    <button type="button" onclick="javascript: processDeleteConfirmationCourseRegistrationRirect()">Cancel</button>`
+                : `<h4>Do you want to delete above mentioned course ?</h4>
+                    <button type="button" onclick="javascript: processDeleteOTPCourseRegistration()">Yes</button>
+                    <button type="button" onclick="javascript: processDeleteConfirmationCourseRegistrationRirect()">No</button>`}</form>`;
+        }
+        // Like vtopreg, Delete carries the course id that the course's Proceed button carries
+        const courseByCode = code => Object.values(COURSES).flat(2).find(c => c.code === code);
+        function processDeleteCourseRegistration(id) {
+            const code = Object.values(COURSES).flat(2).find(c => c.id === id)?.code || id.replace(/^VL_/, '');
+            mock.deleting = code;
+            ajax(() => render(deletePageHtml(code, false)), 'delete');
+        }
+        function processDeleteOTPCourseRegistration() { ajax(() => render(deletePageHtml(mock.deleting, true)), 'deleteOtp'); }
+        function processDeleteConfirmationCourseRegistration() {
+            if (document.getElementById('mailOTP').value.length < 5) return showAlert('Enter E-Mail OTP & it should be 5 charaters.', '');
+            ajax(() => {
+                delete mock.registered[mock.deleting];
+                mock.timetable = mock.timetable.filter(row => row.code !== mock.deleting);
+                render(viewModifyHtml());
+                showAlert('Selected course successfully deleted.', '');
+            }, 'deleteConfirm');
+        }
+        function processDeleteConfirmationCourseRegistrationRirect() { ajax(() => render(viewModifyHtml()), 'viewModify'); }
+
+        // Written the jQuery way, like VTOP's header functions. mock.viewModifyNeedsClick: a VTOP whose modifySlots
+        // only works from the button's own click (then the engine opens the page instead)
+        function modifySlots() {
+            if (mock.viewModifyNeedsClick && window.event?.type !== 'click') throw new Error('modifySlots needs the click');
+            jQuery.blockUI();
+            jQuery.ajax({ url: 'viewModify', type: 'POST', success: html => { render(html); jQuery.unblockUI(); } });
+        }
+        function getResults2(size, page) {
+            document.querySelectorAll('[id^="pageDivId"]').forEach(div => { div.style.display = div.id === `pageDivId${page}` ? 'block' : 'none'; });
+        }
+        // mock.proceedAs { id: otherId }: the next Proceed for id opens the other course (a wrong kept button)
+        // vtopreg, for a course you have (a kept Proceed gone stale): the course list again, under a dialog
+        function callCourseRegistration(id) {
+            const shown = mock.proceedAs?.[id] || id;
+            if (mock.proceedAs) delete mock.proceedAs[id];
+            const course = Object.values(COURSES).flat(2).find(c => c.id === shown);
+            if (course && mock.registered[course.code]) {
+                return ajax(() => { showList(mock.category); showAlert('You had already registered this course.', '! Not valid!'); }, 'course');
+            }
+            ajax(() => REFUSED[shown] ? showAlert(REFUSED[shown], '') : showRegistration(shown), 'course');
+        }
+        function goBack() {
+            mock.courseId = null;
+            ajax(() => showList(mock.category), 'goBack');
+        }
+        function theoryClicked(radio) {
+            const reg = REG[mock.courseId];
+            if (reg.pair) {
+                const labs = reg.labs.filter(lab => reg.labsFor[radio.value].includes(lab.cls));
+                mock.opens[mock.courseId]--; // a re-render, not a new Proceed
+                return ajax(() => showRegistration(mock.courseId, labs), 'labs');
+            }
+            const labs = (reg.labsFor || {})[radio.value];
+            if (labs) ajax(() => { document.getElementById('labs').innerHTML = optionRows('classnbr2', labs, mock.opens[mock.courseId]); }, 'labs');
+        }
+        function closeAlert() {
+            document.querySelector('.sweet-alert').style.display = 'none';
+            const onClose = mock.onAlertClose;
+            mock.onAlertClose = null;
+            if (onClose) onClose();
+        }
+        function registerCourse() {
+            mock.registerCalls++;
+            const id = mock.courseId;
+            const course = Object.values(COURSES).flat(2).find(c => c.id === id);
+            const theory = document.querySelector('input[name="classnbr1"]:checked')?.value;
+            const lab = document.querySelector('input[name="classnbr2"]:checked')?.value;
+            const project = document.querySelector('input[name="classnbr3"]:checked')?.value;
+            // Like VTOP's registerCourse: its own check, a dialog straight away and no request
+            if (REG[id].projects && !project) return showAlert('Select the required Embedded Project Component', '');
+            ajax(responseLost => {
+                const theoryOption = (REG[id].theory || []).find(o => o.cls === theory);
+                if (mock.registered[course.code]) return showAlert('Error', 'Course already registered');
+                if (course.type !== 'LO' && !theory) return showAlert('Error', 'Select a theory slot');
+                if ((['ETL', 'LO'].includes(course.type) || REG[id].pair) && !lab && !REG[id].loMain) return showAlert('Error', 'Select a lab slot');
+                if (REG[id].pair && !REG[id].labsFor[theory].includes(lab)) return showAlert('Error', 'Lab does not belong to the selected theory class');
+                if (theoryOption?.clash) return showAlert('Slot Clash', `Slot ${theoryOption.slot} clashes with your timetable`);
+                mock.registered[course.code] = [theory, lab, project].filter(Boolean).join('+');
+                mock.courseOption[course.code] = document.querySelector('input[name="CourseOption"]:checked, input[name="CourseOption"][type="hidden"]')?.value;
+                if (responseLost) return;
+                if (mock.category === 'COMP') {
+                    // As seen on VTOP after a compulsory course: a page without list/category/registration controls.
+                    // compAutoHome: its OK button starts VTOP's own load of the category page
+                    render('<div>Compulsory course registration completed</div>');
+                    showAlert('Registered Successfully', `${course.code} registered`, mock.compAutoHome ? () => setTimeout(viewRegOption, 0) : null);
+                    return;
+                }
+                // Like VTOP, a successful registration renders the course list with the result dialog on top
+                showList(mock.category);
+                showAlert('Registered Successfully', `${course.code} registered`);
+            }, 'register');
+        }
+    </script>
+
+    <script>
+        // Just enough jQuery for scripts/vtop-requests.js: VTOP's global ajaxError event...
+        const ajaxErrorHandlers = [];
+        window.jQuery = () => ({ on: (type, handler) => type === 'ajaxError' && ajaxErrorHandlers.push(handler) });
+        // ...and the $.ajax, $.blockUI and Deferred that View / Modify (modifySlots) uses
+        jQuery.Deferred = () => {
+            const handlers = { done: [], fail: [] };
+            const deferred = {
+                done: fn => (handlers.done.push(fn), deferred),
+                fail: fn => (handlers.fail.push(fn), deferred),
+                promise: () => deferred,
+                resolve: value => handlers.done.forEach(fn => fn(value))
+            };
+            return deferred;
+        };
+        jQuery.blockUI = () => {
+            const loader = document.createElement('div');
+            loader.className = 'blockUI';
+            document.body.appendChild(loader);
+        };
+        jQuery.unblockUI = () => setTimeout(() => document.querySelectorAll('.blockUI').forEach(el => el.remove()), 400);
+        jQuery.ajax = settings => {
+            const deferred = jQuery.Deferred();
+            mock.requests.push(settings.url);
+            setTimeout(() => {
+                const html = viewModifyHtml();
+                settings.success?.(html);
+                deferred.resolve(html);
+            }, 60);
+            return deferred.promise();
+        };
+    </script>
+    <script src="../scripts/vtop-requests.js"></script>
+    <script src="../scripts/automator.js"></script>
+    <script src="../scripts/gmail-otp.js"></script>
+
+    <script>
+        // ---- Scenarios ----
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        const send = (action, config) => harness.listeners.forEach(l => l({ action, config }, {}, () => {}));
+        const notifications = kind => harness.sent.filter(m => m.log?.notify?.kind === kind);
+        const logs = text => harness.sent.filter(m => m.log?.message?.includes(text));
+
+        // When the engine clicked (for the gap setting)
+        let clickTimes = [];
+        const realInstantClick = window.instantClick;
+        window.instantClick = function () {
+            clickTimes.push(performance.now());
+            return realInstantClick.apply(this, arguments);
+        };
+
+        // Count overlapping engine loops (a second loop means duplicate clicks)
+        let activeLoops = 0;
+        let maxActiveLoops = 0;
+        for (const name of ['runStateMachine', 'runSniper']) {
+            const original = window[name];
+            window[name] = async function () {
+                activeLoops++;
+                maxActiveLoops = Math.max(maxActiveLoops, activeLoops);
+                try {
+                    return await original.apply(this, arguments);
+                } finally {
+                    activeLoops--;
+                }
+            };
+        }
+
+        function waitForStop(timeout = 30000) {
+            return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(new Error('run did not stop')), timeout);
+                harness.onSend = message => {
+                    if (message.action === 'automationStopped') {
+                        clearTimeout(timer);
+                        harness.onSend = null;
+                        resolve(message);
+                    }
+                };
+            });
+        }
+
+        const FFCS_PRIORITIES = [
+            {
+                courseCategory: 'PC', courseCode: 'CSI2006', courseType: 'ETL', facultySlots: [
+                    { facultyRule: 'contains', facultyValue: 'VIVEK', theorySlotRule: 'first', labSlotRule: 'first' },
+                    { facultyRule: 'contains', facultyValue: 'KUMAR', theorySlotRule: 'specific', theorySlotValue: 'B1', labSlotRule: 'contains', labSlotValue: 'L31' }
+                ]
+            },
+            { courseCategory: 'PC', courseCode: 'XYZ9999', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] },
+            {
+                courseCategory: 'Program Core', courseCode: 'CSE1001', courseType: 'TH', facultySlots: [
+                    { facultyRule: 'contains', facultyValue: 'MEENA', theorySlotRule: 'first' },
+                    { facultyRule: 'contains', facultyValue: 'RAJ', theorySlotRule: 'first' }
+                ]
+            },
+            // Legacy priority shape (single rule, no facultySlots)
+            { courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO', facultyRule: 'first', slotRule: 'specific', slotValue: 'L5+L6' }
+        ];
+        const FFCS_EXPECTED = { CSI2006: 'T2+L2', CSE1001: 'T4', CSE3002: 'L5' };
+
+        const results = [];
+        function check(name, condition, detail = '') {
+            results.push(`${condition ? 'PASS' : 'FAIL'}  ${name}${condition ? '' : `  -> ${detail}`}`);
+        }
+
+        const timings = [];
+        const visibleLines = [];
+        async function scenario(name, run) {
+            harness.sent.length = 0;
+            maxActiveLoops = 0;
+            const started = performance.now();
+            try {
+                await run();
+            } catch (error) {
+                check(`${name}: completed`, false, error.message);
+            }
+            visibleLines.push(...harness.sent.filter(m => m.log && m.log.type !== 'debug').map(m => m.log.message));
+            timings.push(`TIME  ${name}: ${Math.round(performance.now() - started)} ms`);
+            check(`${name}: never more than one engine loop`, maxActiveLoops === 1, `max ${maxActiveLoops}`);
+            await wait(600);
+        }
+
+        (async () => {
+            await scenario('FFCS', async () => {
+                resetMock();
+                const stopped = waitForStop();
+                send('start', { priorities: FFCS_PRIORITIES });
+                await stopped;
+                check('FFCS: registers ETL (lab loaded after theory), TH (after clash), LO on page 2 (legacy shape)',
+                    JSON.stringify(mock.registered) === JSON.stringify(FFCS_EXPECTED), JSON.stringify(mock.registered));
+                check('FFCS: missing course is skipped, run continues', logs('XYZ9999 not registered: Course not found in this category').length === 1);
+                check('FFCS: clash read from dialog, next preference retried', mock.registerCalls === 4, `register calls ${mock.registerCalls}`);
+                check('FFCS: Discord "registered" events', notifications('registered').length === 3, notifications('registered').length);
+                check('FFCS: stops itself when done', !isRunning);
+                // CSE3002 ("PC") was in the first list: no Home and category after CSE1001 ("Program Core", another list)
+                check('FFCS: a course seen in an earlier list opens with its kept Proceed',
+                    mock.requests.join(',') === 'category,course,labs,register,home,category,course,register,register,course,register',
+                    mock.requests.join(','));
+            });
+
+            await scenario('Proceed answered by a VTOP dialog', async () => {
+                // Reported on VTOP: the run went quiet for 30 s on such a dialog, then left it open
+                resetMock();
+                const started = performance.now();
+                const stopped = waitForStop();
+                send('start', {
+                    priorities: [
+                        { courseCategory: 'UC', courseCode: 'CSE2001', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] },
+                        { courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] }
+                    ]
+                });
+                await stopped;
+                const elapsed = performance.now() - started;
+                check('Dialog instead of the registration page: OK pressed at once, course fails with VTOP\'s words, next course registered',
+                    logs('CSE2001 not registered: Registration under grade improvement is not permitted now.').length === 1 &&
+                    mock.registered.HUM1021 === 'T5' && !findVisibleDialog() && elapsed < 3000,
+                    `${Math.round(elapsed)} ms, registered ${JSON.stringify(mock.registered)}, dialog open ${!!findVisibleDialog()}, ` +
+                    logs(' not registered:').map(m => m.log.message).join(' | '));
+            });
+
+            await scenario('Skip slots that clash', async () => {
+                resetMock({ timetable: [{ code: 'MAT1001', slot: 'E1+TE1' }, { code: 'PHY1001', slot: 'L13+L14' }] });
+                const stopped = waitForStop();
+                send('start', {
+                    skipClashes: true,
+                    priorities: [
+                        // Names E1, which MAT1001 has: not opened at all
+                        { courseCategory: 'UC', courseCode: 'CSE2002', courseType: 'TH', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'contains', theorySlotValue: 'E1' }] },
+                        // Any slot: the E1+TE1 row is passed over, G1+TG1 registered
+                        { courseCategory: 'UC', courseCode: 'CSE2002', courseType: 'TH', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'first' }] },
+                        // ETL: class C2+TC2's only lab is L13+L14 (PHY1001's), so the next class D2+TD2 with L45+L46
+                        { courseCategory: 'UC', courseCode: 'CSE3009', courseType: 'ETL', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'first', labSlotRule: 'first' }] },
+                        // Names G1, registered by this run a moment ago: not opened
+                        { courseCategory: 'PC', courseCode: 'CSE1001', courseType: 'TH', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'contains', theorySlotValue: 'G1' }] }
+                    ]
+                });
+                await stopped;
+                const taken = harness.sent.filter(m => m.log?.taken?.slot).map(m => `${m.log.taken.slot}:${m.log.taken.courseCode}:${m.log.taken.source}`);
+                check('Clash: View / Modify read in the background first (page kept, no Home), its slots and the run\'s slots are taken',
+                    mock.requests.slice(0, 2).join(',') === 'viewModify,category' &&
+                    taken.join(',') === 'E1+TE1:MAT1001:before,L13+L14:PHY1001:before,G1+TG1:CSE2002:run,D2+TD2:CSE3009:run,L45+L46:CSE3009:run' &&
+                    logs('Your registered slots: E1+TE1 (MAT1001), L13+L14 (PHY1001)').length === 1,
+                    `requests ${mock.requests.slice(0, 2).join(',')}, taken ${taken.join(',')}`);
+                check('Clash: a course naming a taken slot is skipped without being opened (yours, or one the run registered)',
+                    logs('CSE2002 skipped: slot E1 is taken by MAT1001').length === 1 && logs('CSE1001 skipped: slot G1 is taken by CSE2002').length === 1 &&
+                    mock.opens.C8 === 1 && !mock.opens.C2,
+                    `C8 opened ${mock.opens.C8}, C2 opened ${mock.opens.C2 || 0}, ${logs(' skipped: ').map(m => m.log.message).join(' | ')}`);
+                check('Clash: taken rows pass over; ETL tries the next class when every lab of the first is taken',
+                    mock.registered.CSE2002 === 'T10' && mock.registered.CSE3009 === 'T12+L45' && mock.registerCalls === 2 &&
+                    logs('No lab of C2+TC2 fits preference 1, trying the next class').length === 1,
+                    `registered ${JSON.stringify(mock.registered)}, calls ${mock.registerCalls}`);
+            });
+
+            await scenario('First free slot, with the setting off', async () => {
+                resetMock({ timetable: [{ code: 'MAT1001', slot: 'E1+TE1' }, { code: 'PHY1001', slot: 'L13+L14' }] });
+                const stopped = waitForStop();
+                send('start', {
+                    priorities: [
+                        // E1+TE1 is MAT1001's: passed over, G1+TG1 registered
+                        { courseCategory: 'UC', courseCode: 'CSE2002', courseType: 'TH', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'free' }] },
+                        // C2+TC2's only lab is PHY1001's L13+L14: the next class D2+TD2 with L45+L46
+                        { courseCategory: 'UC', courseCode: 'CSE3009', courseType: 'ETL', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'free', labSlotRule: 'free' }] }
+                    ]
+                });
+                await stopped;
+                check('First free: your slots read at START without the setting; clashing rows passed over, the first free one registered',
+                    mock.requests[0] === 'viewModify' && mock.registered.CSE2002 === 'T10' && mock.registered.CSE3009 === 'T12+L45' && mock.registerCalls === 2,
+                    `requests ${mock.requests.slice(0, 2).join(',')}, registered ${JSON.stringify(mock.registered)}, calls ${mock.registerCalls}`);
+            });
+
+            await scenario('Skip slots that clash, with VTOP\'s clash data', async () => {
+                resetMock({ timetable: [{ code: 'PHY1001', slot: 'L1+L2' }, { code: 'MAT1001', slot: 'E1+TE1' }] });
+                const stopped = waitForStop();
+                send('start', {
+                    skipClashes: true,
+                    priorities: [
+                        // A1+TA1 shares no part with your slots, but its clash data names L1 (PHY1001's lab): B1+TB1 taken
+                        { courseCategory: 'UC', courseCode: 'CSE2003', courseType: 'TH', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'first' }] },
+                        // B1+TB1's clash data names L13: the L13+L14 lab of class C2+TC2 is out, class D2+TD2 is used
+                        { courseCategory: 'UC', courseCode: 'CSE3009', courseType: 'ETL', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'first', labSlotRule: 'first' }] },
+                        // Its only slot, E1, is MAT1001's: says so
+                        { courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] }
+                    ]
+                });
+                await stopped;
+                check('Clash data: a theory meeting your lab is passed over; a lab the run\'s new course meets is passed over',
+                    mock.registered.CSE2003 === 'T14' && mock.registered.CSE3009 === 'T12+L45' && mock.registerCalls === 2 &&
+                    logs('No lab of C2+TC2 fits preference 1, trying the next class').length === 1,
+                    `registered ${JSON.stringify(mock.registered)}, calls ${mock.registerCalls}`);
+                check('Clash: a preference whose every open slot clashes says which slot and whose',
+                    logs('HUM1021 not registered: Every open slot for preference 1 clashes: E1 (E1 is taken by MAT1001)').length === 1,
+                    logs(' not registered:').map(m => m.log.message).join(' | '));
+            });
+
+            await scenario('Skip slots that clash, by the timetable', async () => {
+                // Outside a run (setting switched on, or REFRESH): View / Modify is read and the engine is free again
+                resetMock({ timetable: [{ code: 'PHY1001', slot: 'L9+L10' }] });
+                send('readSlots');
+                for (const end = Date.now() + 3000; !logs('Your registered slots:').length && Date.now() < end;) await wait(20);
+                await wait(50);
+                check('Read slots now: View / Modify read in the background outside a run, page kept, engine free again',
+                    logs('Your registered slots: L9+L10 (PHY1001)').length === 1 && mock.requests.join(',') === 'viewModify' &&
+                    !!document.querySelector('input[name="registrationOption"]') && !logs('Opening View / Modify').length &&
+                    !isRunning && !loopActive && harness.sent.some(m => m.log?.taken?.slot === 'L9+L10'),
+                    `requests ${mock.requests.join(',')}, running ${isRunning}, loop ${loopActive}`);
+
+                const stopped = waitForStop();
+                send('start', {
+                    skipClashes: true,
+                    priorities: [
+                        // E1 (Tuesday 10:00) meets your lab L9+L10 (Tuesday 9:50-11:30): E1+TE1 passed over, G1+TG1 taken
+                        { courseCategory: 'UC', courseCode: 'CSE2002', courseType: 'TH', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'first' }] },
+                        // Names E1: skipped unopened, the reason says which lab it meets
+                        { courseCategory: 'PC', courseCode: 'CSE1001', courseType: 'TH', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'contains', theorySlotValue: 'E1' }] }
+                    ]
+                });
+                await stopped;
+                check('Timetable: a theory slot meeting your lab is passed over, a preference naming it is skipped',
+                    mock.registered.CSE2002 === 'T10' && logs('CSE1001 skipped: slot E1 meets L9 (PHY1001)').length === 1 && !mock.opens.C2,
+                    `registered ${JSON.stringify(mock.registered)}, C2 opened ${mock.opens.C2 || 0}, ${logs(' skipped: ').map(m => m.log.message).join(' | ')}`);
+            });
+
+            await scenario('Read slots by opening View / Modify', async () => {
+                // A VTOP whose modifySlots only works from the button's click: the page is opened instead
+                resetMock({ timetable: [{ code: 'PHY1001', slot: 'L9+L10' }], viewModifyNeedsClick: true });
+                const stopped = waitForStop();
+                send('start', {
+                    skipClashes: true,
+                    priorities: [{ courseCategory: 'PC', courseCode: 'CSE1001', courseType: 'TH', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'contains', theorySlotValue: 'E1' }] }]
+                });
+                await stopped;
+                check('Read slots fallback: View / Modify opened when the background request can\'t be made, slots still read',
+                    logs('Opening View / Modify to read your slots').length === 1 && logs('Your registered slots: L9+L10 (PHY1001)').length === 1 &&
+                    logs('CSE1001 skipped: slot E1 meets L9 (PHY1001)').length === 1,
+                    harness.sent.filter(m => m.log && m.log.type !== 'debug').map(m => m.log.message).join(' | '));
+            });
+
+            await scenario('Seat Sniper skips a course that clashes', async () => {
+                resetMock({ timetable: [{ code: 'PHY1001', slot: 'L5+L6' }] });
+                const stopped = waitForStop();
+                send('startAddMode', {
+                    skipClashes: true, sniperOrder: 'loop',
+                    priorities: [
+                        { courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO', facultySlots: [{ facultyRule: 'first', labSlotRule: 'specific', labSlotValue: 'L5+L6' }] },
+                        { courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] }
+                    ]
+                });
+                await stopped;
+                check('Sniper clash: the clashing course is dropped unopened, the other registers, the run ends',
+                    logs('CSE3002 skipped: slot L5 is taken by PHY1001').length === 1 && !mock.opens.C3 &&
+                    mock.registered.HUM1021 === 'T5' && !isRunning && logs('Registered so far: 1 of 2').length === 1,
+                    `C3 opened ${mock.opens.C3 || 0}, registered ${JSON.stringify(mock.registered)}, running ${isRunning}`);
+            });
+
+            await scenario('FFCS with pause/resume spam', async () => {
+                resetMock();
+                const stopped = waitForStop();
+                send('start', { priorities: FFCS_PRIORITIES });
+                for (let i = 0; i < 10; i++) {
+                    send('pause');
+                    await wait(15);
+                    send('resume');
+                    await wait(15);
+                }
+                await stopped;
+                check('Pause/resume: same registrations, no duplicate clicks',
+                    JSON.stringify(mock.registered) === JSON.stringify(FFCS_EXPECTED) && mock.registerCalls === 4,
+                    `${JSON.stringify(mock.registered)} calls ${mock.registerCalls}`);
+            });
+
+            await scenario('Seat Sniper', async () => {
+                resetMock({ registered: { HUM1021: 'T5' }, loSeats: opens => (opens >= 3 ? 1 : 0) });
+                const stopped = waitForStop();
+                send('startAddMode', {
+                    priorities: [
+                        { courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO', facultySlots: [{ facultyRule: 'contains', facultyValue: 'RAVI', labSlotRule: 'specific', labSlotValue: 'L5+L6' }] },
+                        { courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] }
+                    ]
+                });
+                await stopped;
+                check('Sniper: LO course retried until a seat opens, then registered',
+                    mock.registered.CSE3002 === 'L5' && mock.opens.C3 === 3, `opens ${mock.opens.C3}, registered ${mock.registered.CSE3002}`);
+                check('Sniper: one registration click', mock.registerCalls === 1, mock.registerCalls);
+                check('Sniper: Discord seatFound / registered / check events',
+                    notifications('seatFound').length === 1 && notifications('registered').length === 1 && notifications('check').length >= 4,
+                    `seatFound ${notifications('seatFound').length}, registered ${notifications('registered').length}, checks ${notifications('check').length}`);
+                check('Sniper: already-registered priority completes the run', !isRunning);
+                check('Sniper: each re-check is one request (its kept Proceed button), no Go Back',
+                    mock.requests.join(',') === 'category,course,course,course,register,home,category', mock.requests.join(','));
+            });
+
+            await scenario('Seat Sniper pace from Settings', async () => {
+                // A seat opens on the third check; when each check starts
+                const run = async settings => {
+                    resetMock({ registered: { HUM1021: 'T5' }, loSeats: opens => (opens >= 3 ? 1 : 0) });
+                    const starts = [];
+                    const began = performance.now();
+                    const stopped = waitForStop();
+                    const untilStop = harness.onSend; // waitForStop's own
+                    harness.onSend = message => {
+                        if (/^Attempt \d+: CSE3002/.test(message.log?.message || '')) starts.push(performance.now());
+                        untilStop(message);
+                    };
+                    send('startAddMode', { ...settings, priorities: [{ courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO',
+                        facultySlots: [{ facultyRule: 'contains', facultyValue: 'RAVI', labSlotRule: 'specific', labSlotValue: 'L5+L6' }] }] });
+                    await stopped;
+                    for (const end = Date.now() + 3000; loopActive && Date.now() < end;) await wait(20);
+                    return { first: Math.round(starts[0] - began), gaps: starts.slice(1).map((at, i) => Math.round(at - starts[i])), registered: mock.registered.CSE3002 };
+                };
+                const waited = await run({ sniperWaitMs: 400 });
+                const capped = await run({ sniperPerMinute: 100 }); // a check every 600 ms at most
+                check('Sniper pace: the first check at once; "wait between checks" after each check; "checks per minute" spaces their starts',
+                    waited.registered === 'L5' && capped.registered === 'L5' && waited.first < 300 && capped.first < 300 &&
+                    waited.gaps.length === 2 && waited.gaps.every(gap => gap >= 400) &&
+                    capped.gaps.length === 2 && capped.gaps.every(gap => gap >= 590),
+                    JSON.stringify({ waited, capped }));
+            });
+
+            await scenario('Seat Sniper, loop all', async () => {
+                resetMock({ registered: { HUM1021: 'T5' }, loSeats: opens => (opens >= 2 ? 1 : 0) });
+                const stopped = waitForStop();
+                send('startAddMode', {
+                    sniperOrder: 'loop',
+                    priorities: [
+                        { courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO', facultySlots: [{ facultyRule: 'first' }] },
+                        { courseCategory: 'PC', courseCode: 'CSE1001', courseType: 'TH', facultySlots: [{ facultyRule: 'contains', facultyValue: 'RAJ' }] },
+                        { courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] }
+                    ]
+                });
+                await stopped;
+                const checked = harness.sent.filter(m => /^Attempt \d+: /.test(m.log?.message)).map(m => m.log.message.replace(/^Attempt \d+: /, ''));
+                check('Loop all: checks 1, 2, 3, then only 1 (2 registered, 3 already registered) until it registers',
+                    checked.join(',') === 'CSE3002,CSE1001,HUM1021,CSE3002' && mock.registered.CSE3002 === 'L5' &&
+                    mock.registered.CSE1001 === 'T4' && mock.registerCalls === 2 && !isRunning,
+                    `checked ${checked.join(',')}, registered ${JSON.stringify(mock.registered)}, calls ${mock.registerCalls}`);
+                check('Loop all: tally after each registration',
+                    logs('Registered so far: ').map(m => m.log.message).join(' | ') ===
+                    'Registered so far: 1 of 3 | Registered so far: 2 of 3 | Registered so far: 3 of 3',
+                    logs('Registered so far: ').map(m => m.log.message).join(' | '));
+                check('Loop all: courses seen in a list open with their kept Proceed, from any page; Home only for a new category',
+                    mock.requests.join(',') === 'category,course,course,register,home,category,course,register',
+                    mock.requests.join(','));
+            });
+
+            await scenario('Kept Proceed that fails', async () => {
+                const priorities = [{ courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO', facultySlots: [{ facultyRule: 'first' }] }];
+                // The second Proceed (the kept button) gets VTOP's unknown page
+                resetMock({ loSeats: opens => { if (opens === 1) mock.unknown.course = 1; return opens >= 2 ? 1 : 0; } });
+                let stopped = waitForStop();
+                send('startAddMode', { priorities });
+                await stopped;
+                check('Kept Proceed answered with an unknown page: forgotten, the course opened from its list in the same check',
+                    mock.registered.CSE3002 === 'L5' && logs('Attempt failed').length === 0 && logs('Attempt ').length === 2 &&
+                    mock.requests.join(',') === 'category,course,course,home,category,course,register',
+                    `registered ${mock.registered.CSE3002}, ${logs('Attempt ').map(m => m.log.message)}, requests ${mock.requests.join(',')}`);
+
+                // The second Proceed opens another course: never registered, the right one opened from its list
+                for (const end = Date.now() + 3000; loopActive && Date.now() < end;) await wait(20);
+                harness.sent.length = 0;
+                resetMock({ loSeats: opens => { if (opens === 1) mock.proceedAs = { C3: 'C2' }; return opens >= 2 ? 1 : 0; } });
+                stopped = waitForStop();
+                send('startAddMode', { priorities });
+                await stopped;
+                check('Kept Proceed that opens another course: nothing registered there, the right course opened from its list',
+                    mock.registered.CSE3002 === 'L5' && !mock.registered.CSE1001 && mock.registerCalls === 1 &&
+                    logs('VTOP opened another course, not CSE3002').length === 1 &&
+                    mock.requests.join(',') === 'category,course,course,home,category,course,register',
+                    `registered ${JSON.stringify(mock.registered)}, calls ${mock.registerCalls}, requests ${mock.requests.join(',')}`);
+
+                // Registered elsewhere after the first check: VTOP's "already registered" dialog on the kept Proceed,
+                // answered; the list then says Registered and the run ends without Register
+                for (const end = Date.now() + 3000; loopActive && Date.now() < end;) await wait(20);
+                harness.sent.length = 0;
+                resetMock({ loSeats: opens => { if (opens === 1) mock.registered.CSE3002 = 'L5'; return 0; } });
+                stopped = waitForStop();
+                send('startAddMode', { priorities });
+                const finish = await stopped;
+                check('Kept Proceed for a course registered meanwhile: VTOP\'s dialog answered, the list says registered, no Register',
+                    finish.reason === 'finished' && mock.registerCalls === 0 && logs('CSE3002 already registered').length === 1 && !findVisibleDialog() &&
+                    mock.requests.join(',') === 'category,course,course,home,category',
+                    `${finish.reason}, calls ${mock.registerCalls}, dialog ${!!findVisibleDialog()}, requests ${mock.requests.join(',')}`);
+            });
+
+            await scenario('Gaps from Settings', async () => {
+                const priorities = [{ courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] }];
+                const timedRun = async gaps => {
+                    resetMock();
+                    clickTimes = [];
+                    const stopped = waitForStop();
+                    const started = performance.now();
+                    send('start', { priorities, ...gaps });
+                    await stopped;
+                    return performance.now() - started;
+                };
+                const plain = await timedRun({});
+                const clicks = clickTimes.length;
+                await wait(600);
+                const gapped = await timedRun({ clickDelayMs: 100, registrationDelayMs: 400 });
+                const added = gapped - plain;
+                const expected = clicks * 100 + 400;
+                const spacing = Math.min(...clickTimes.slice(1).map((time, i) => time - clickTimes[i]));
+                check('Gaps: 100 ms before every click, 400 ms after Register, nothing else changes',
+                    clickTimes.length === clicks && spacing >= 95 && added >= expected - 30 && added < expected + 400 &&
+                    logs('Pausing 400 ms after Register').length === 1 && mock.registered.HUM1021 === 'T5',
+                    `${clicks} clicks, closest ${Math.round(spacing)} ms apart, ${Math.round(added)} ms added (expected ~${expected})`);
+            });
+
+            await scenario('Stop during a long pause', async () => {
+                resetMock();
+                const stopped = waitForStop();
+                send('start', {
+                    registrationDelayMs: 20000,
+                    priorities: [
+                        { courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] },
+                        { courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO', facultySlots: [{ facultyRule: 'first' }] }
+                    ]
+                });
+                for (const end = Date.now() + 5000; !logs('Pausing 20000 ms').length && Date.now() < end;) await wait(20);
+                const stopAt = performance.now();
+                send('stop');
+                await stopped;
+                await wait(300);
+                const stopMs = performance.now() - stopAt;
+                check('Pause: STOP ends a 20 s pause at once, next course never started',
+                    stopMs < 600 && !isRunning && !loopActive && mock.registered.HUM1021 === 'T5' && !mock.opens.C3,
+                    `${Math.round(stopMs)} ms, running ${isRunning}, loop ${loopActive}, C3 opened ${mock.opens.C3 || 0}`);
+            });
+
+            await scenario('Soft Skill', async () => {
+                resetMock();
+                const stopped = waitForStop();
+                send('start', {
+                    priorities: [{
+                        courseCategory: 'Compulsory Course', courseCode: 'STS4022', courseType: 'SS', facultySlots: [
+                            // No such venue: must not fall back to another D1+TD1 row
+                            { facultyRule: 'first', theorySlotRule: 'specific', theorySlotValue: 'D1+TD1', venueRule: 'specific', venueValue: 'SJT999' },
+                            { facultyRule: 'contains', facultyValue: 'FACE', theorySlotRule: 'specific', theorySlotValue: 'D1+TD1', venueRule: 'specific', venueValue: 'SJT404' }
+                        ]
+                    }]
+                });
+                await stopped;
+                check('SS: slot + venue picks D1+TD1 at SJT404, wrong venue rejected',
+                    mock.registered.STS4022 === 'S4' && mock.registerCalls === 1,
+                    `registered ${mock.registered.STS4022}, calls ${mock.registerCalls}`);
+            });
+
+            // Reported on VTOP: after the compulsory Soft Skill course, every later course was skipped as "unknown page"
+            for (const compAutoHome of [false, true]) {
+                await scenario(`Compulsory then others (OK ${compAutoHome ? 'loads category page' : 'stays'})`, async () => {
+                    resetMock({ compAutoHome });
+                    const stopped = waitForStop();
+                    send('start', {
+                        priorities: [
+                            { courseCategory: 'Compulsory Course', courseCode: 'STS4022', courseType: 'SS', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'first', venueRule: 'first' }] },
+                            { courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] },
+                            { courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO', facultySlots: [{ facultyRule: 'first' }] }
+                        ]
+                    });
+                    await stopped;
+                    check(`After compulsory (OK ${compAutoHome ? 'loads category page' : 'stays'}): later courses still registered`,
+                        mock.registered.STS4022 && mock.registered.HUM1021 === 'T5' && mock.registered.CSE3002 === 'L5' && logs(' not registered:').length === 0,
+                        `${JSON.stringify(mock.registered)} skips: ${logs(' not registered:').map(m => m.log.message).join(' | ')}`);
+                });
+            }
+
+            await scenario('Per-course results', async () => {
+                resetMock();
+                const stopped = waitForStop();
+                send('start', {
+                    priorities: [
+                        { courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] },
+                        // Only preference clashes: this priority must end as failed with VTOP's clash message
+                        { courseCategory: 'PC', courseCode: 'CSE1001', courseType: 'TH', facultySlots: [{ facultyRule: 'contains', facultyValue: 'MEENA' }] },
+                        { courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO', facultySlots: [{ facultyRule: 'first' }] }
+                    ]
+                });
+                await stopped;
+                const outcomes = harness.sent.filter(m => m.log?.outcome).map(m => m.log.outcome);
+                const summary = outcomes.map(o => `${o.courseCode}:${o.status}`).join(',');
+                const feed = harness.sent.filter(m => m.log && m.log.type !== 'debug').map(m => m.log.message);
+                const expectedFeed = [
+                    'Course 1/3: HUM1021 (TH)', 'Opening UC', 'Slot E1 at SJT-T5, ANY (9 seats)', 'HUM1021 registered',
+                    'Course 2/3: CSE1001 (TH)', 'Opening PC', 'Slot C1 at SJT-T3, MEENA K (2 seats)',
+                    'Rejected: Slot Clash - Slot C1 clashes with your timetable',
+                    'CSE1001 not registered: Slot Clash - Slot C1 clashes with your timetable',
+                    'Course 3/3: CSE3002 (LO)', 'Lab L5+L6 at SJT-L5, RAVI (2 seats)', 'CSE3002 registered',
+                    'Finished: 2 registered, 1 not registered'
+                ];
+                check('Live Activity: one short line per step, no internal noise',
+                    JSON.stringify(feed) === JSON.stringify(expectedFeed), JSON.stringify(feed));
+                // Category A → B: straight to Home; B → B after a failure on the registration page: the kept Proceed
+                check('Navigation: Home on a category change, the kept Proceed within the same category',
+                    mock.requests.join(',') === 'category,course,register,home,category,course,register,course,register',
+                    mock.requests.join(','));
+                check('Results: 1 registered, 2 failed with the clash reason, 3 registered',
+                    summary === 'HUM1021:registered,CSE1001:failed,CSE3002:registered' && /clashes/.test(outcomes[1]?.reason),
+                    `${summary} reason "${outcomes[1]?.reason}"`);
+            });
+
+            await scenario('Stop after an unsuccessful priority', async () => {
+                resetMock();
+                const stopped = waitForStop();
+                send('start', {
+                    stopOnFailure: true,
+                    priorities: [
+                        { courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] },
+                        { courseCategory: 'PC', courseCode: 'CSE1001', courseType: 'TH', facultySlots: [{ facultyRule: 'contains', facultyValue: 'MEENA' }] },
+                        { courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO', facultySlots: [{ facultyRule: 'first' }] }
+                    ]
+                });
+                await stopped;
+                check('Stop on failure: run ends at the clash, priority 3 never attempted',
+                    mock.registered.HUM1021 === 'T5' && !mock.registered.CSE3002 && !mock.opens.C3 &&
+                    logs('Stopped: "Stop after an unsuccessful priority" is on').length === 1 && !isRunning,
+                    `registered ${JSON.stringify(mock.registered)}, C3 opened ${mock.opens.C3 || 0}`);
+            });
+
+            await scenario('Matching rules and a category VTOP does not list', async () => {
+                resetMock();
+                const stopped = waitForStop();
+                send('start', {
+                    priorities: [
+                        // Not on VTOP's category page: fails with that reason, the run carries on
+                        { courseCategory: 'Open Elective', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] },
+                        // Exact: "RAJ" is not "RAJ P"; case and runs of spaces don't matter
+                        { courseCategory: 'PC', courseCode: 'CSE1001', courseType: 'TH', facultySlots: [
+                            { facultyRule: 'exact', facultyValue: 'RAJ' },
+                            { facultyRule: 'exact', facultyValue: 'raj  p' }
+                        ] },
+                        // Starts with, and an exact theory slot typed in lower case
+                        { courseCategory: 'PC', courseCode: 'CSI2006', courseType: 'ETL', facultySlots: [
+                            { facultyRule: 'starts', facultyValue: 'kum', theorySlotRule: 'specific', theorySlotValue: 'b1', labSlotRule: 'first' }
+                        ] },
+                        // "Exactly E" is not E1 (contains would be): no slot matches
+                        { courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [
+                            { facultyRule: 'first', theorySlotRule: 'specific', theorySlotValue: 'E' }
+                        ] }
+                    ]
+                });
+                await stopped;
+                const outcomes = harness.sent.filter(m => m.log?.outcome).map(m => `${m.log.outcome.courseCode}:${m.log.outcome.status}:${m.log.outcome.reason}`);
+                check('Rules: exact and starts-with names ignore case and spacing; exact slots are whole slots; a missing category fails alone',
+                    /^HUM1021:failed:Category "Open Elective" not found on VTOP/.test(outcomes[0]) &&
+                    /^CSE1001:registered/.test(outcomes[1]) && /^CSI2006:registered/.test(outcomes[2]) &&
+                    /^HUM1021:failed:.*No open slot matches preference 1/.test(outcomes[3]) &&
+                    mock.registered.CSE1001 === 'T4' && mock.registered.CSI2006 === 'T2+L2' && !mock.registered.HUM1021,
+                    `${outcomes.join(' | ')} registered ${JSON.stringify(mock.registered)}`);
+            });
+
+            await scenario('Registered compulsory course (list with no Proceed button)', async () => {
+                // As seen on VTOP: once its only course is registered, the compulsory list has no Proceed button at all
+                resetMock({ registered: { STS4022: 'S1' } });
+                const stopped = waitForStop();
+                send('start', {
+                    priorities: [
+                        { courseCategory: 'Compulsory Course', courseCode: 'STS4022', courseType: 'SS', facultySlots: [{ facultyRule: 'first' }] },
+                        { courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] }
+                    ]
+                });
+                await stopped;
+                const outcomes = harness.sent.filter(m => m.log?.outcome).map(m => `${m.log.outcome.courseCode}:${m.log.outcome.reason || m.log.outcome.status}`);
+                check('Registered compulsory course: "already registered", no retries, next course registered',
+                    outcomes.join(',') === 'STS4022:Already registered,HUM1021:Registered Successfully - HUM1021 registered' &&
+                    logs('from Home (').length === 0 && mock.registered.HUM1021 === 'T5',
+                    `${outcomes.join(',')} retries ${logs('from Home (').length}`);
+            });
+
+            await scenario('vtopreg pages as seen live', async () => {
+                resetMock({ categories: VTOPREG_CATEGORIES });
+                const stopped = waitForStop();
+                const none = category => ({ courseCategory: category, courseCode: 'BNONE001', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] });
+                send('start', {
+                    priorities: [
+                        // Its only open ANAND lab is L49+L50; L31+L32 says "Full" and has no radio
+                        { courseCategory: 'Open Elective', courseCode: 'BXYZ103', courseType: 'ETL', facultySlots: [
+                            { facultyRule: 'contains', facultyValue: 'ANAND', labSlotRule: 'specific', labSlotValue: 'L31+L32' }] },
+                        // Every lab listed at first: BINDU's theory re-renders the page with BINDU's lab only; RGA is the option
+                        { courseCategory: 'OE', courseCode: 'BXYZ103', courseType: 'ETL', facultySlots: [{ facultyRule: 'contains', facultyValue: 'BINDU', labSlotRule: 'first' }] },
+                        // "Fictional Ledger Systems- TH": no space before the dash
+                        { courseCategory: 'OE', courseCode: 'BXYZ330L', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] },
+                        // Proceed answered by vtopreg's credits dialog; then a grade improvement (VTOP sets the option)
+                        { courseCategory: 'OE', courseCode: 'BXYZ216L', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] },
+                        { courseCategory: 'OE', courseCode: 'BXYZ203E', courseType: 'AUTO', facultySlots: [{ facultyRule: 'first' }] },
+                        // Categories with nothing for you: vtopreg shows its category page again under a dialog
+                        none('CBCS to ACE Course Equivalence'), none('Specialization Elective'), none('Minor'), none('Re - Registration'), none('Programme Core')
+                    ]
+                });
+                await stopped;
+                const outcomes = harness.sent.filter(m => m.log?.outcome).map(m => `${m.log.outcome.courseCode}:${m.log.outcome.status}:${m.log.outcome.reason}`);
+                check('vtopreg: a Full lab is not a choice; ETL lab of the picked theory after the re-render; RGA and RGR options; "Name- TH" read',
+                    /^BXYZ103:failed:.*No open lab slot matches preference 1/.test(outcomes[0]) && /^BXYZ103:registered/.test(outcomes[1]) &&
+                    mock.registered.BXYZ103 === `${G('0102')}+${G('0203')}` && mock.courseOption.BXYZ103 === 'RGA' &&
+                    mock.registered.BXYZ330L === G('0301') && mock.courseOption.BXYZ330L === 'RGR',
+                    `${outcomes.join(' | ')} registered ${JSON.stringify(mock.registered)} options ${JSON.stringify(mock.courseOption)}`);
+                check('vtopreg: the credits dialog on Proceed fails that course with its words; a grade improvement registers as GI, no warning',
+                    outcomes[3] === 'BXYZ216L:failed:You are not permitted to register since you have already earned the required number of credits' &&
+                    mock.registered.BXYZ203E === G('0401') && mock.courseOption.BXYZ203E === 'GI' && !logs('"Regular" option not found').length,
+                    `${outcomes[3]}, ${outcomes[4]}, options ${JSON.stringify(mock.courseOption)}, warnings ${logs('"Regular" option not found').length}`);
+                check('vtopreg categories: names find CBCSACE, SPE, CBCSMIN, RR, each fails with VTOP\'s "Course Not Available/ Allotted"; Programme Core is not on vtopreg',
+                    mock.opened.slice(-4).join(',') === 'CBCSACE,SPE,CBCSMIN,RR' && /Category "Programme Core" not found on VTOP/.test(outcomes.at(-1)) &&
+                    outcomes.slice(5, 9).every(o => o === 'BNONE001:failed:Course Not Available/ Allotted') && !document.querySelector('.sweet-alert[style*="block"]'),
+                    `opened ${mock.opened.join(',')}, ${outcomes.slice(5).join(' | ')}`);
+
+                // "/" clash data: G2's names your L5, so BINDU's A1 class is taken
+                for (const end = Date.now() + 5000; loopActive && Date.now() < end;) await wait(20); // the first run unwinds
+                resetMock({ categories: VTOPREG_CATEGORIES, timetable: [{ code: 'PHY1001', slot: 'L5+L6' }] });
+                const again = waitForStop();
+                send('start', { skipClashes: true, priorities: [{ courseCategory: 'OE', courseCode: 'BXYZ103', courseType: 'ETL', facultySlots: [{ facultyRule: 'first', labSlotRule: 'first' }] }] });
+                await again;
+                check('vtopreg: "/"-separated clash data passes a class over', mock.registered.BXYZ103 === `${G('0102')}+${G('0203')}`,
+                    `registered ${JSON.stringify(mock.registered)}`);
+            });
+
+            await scenario('Attendance reset', async () => {
+                // BXYZ330L is yours; View / Modify says "Discipline Core", but vtopreg lists it under Open Elective
+                resetMock({ categories: VTOPREG_CATEGORIES, registered: { BXYZ330L: G('0301') }, timetable: [{ code: 'PHY1001', slot: 'L9+L10', noDelete: true }] });
+                send('readSlots');
+                for (const end = Date.now() + 3000; !harness.sent.some(m => m.log?.taken?.courses) && Date.now() < end;) await wait(20);
+                const courses = harness.sent.find(m => m.log?.taken?.courses)?.log.taken.courses || [];
+                const own = courses.find(row => row.courseCode === 'BXYZ330L');
+                check('Reset list: View / Modify rows with faculty (employee id left off), category, and whether VTOP offers Delete',
+                    own?.faculty === 'CHITRA M' && own.slot === 'A2+TA2' && own.category === 'Discipline Core' && own.canDelete === true &&
+                    courses.find(row => row.courseCode === 'PHY1001')?.canDelete === false, JSON.stringify(courses));
+                for (const end = Date.now() + 3000; loopActive && Date.now() < end;) await wait(20);
+
+                // A read that gets nothing (no background request, no View / Modify button on the page) sends an empty
+                // course list, and no fresh slot list
+                const pageRoot = document.documentElement;
+                const helper = pageRoot.dataset.ffcsPageHelper;
+                delete pageRoot.dataset.ffcsPageHelper;
+                const viewModify = document.querySelector(SELECTORS.viewModifyButton);
+                const [parent, next] = [viewModify.parentNode, viewModify.nextSibling];
+                viewModify.remove();
+                harness.sent.length = 0;
+                send('readSlots');
+                for (const end = Date.now() + 3000; !logs('Could not read your registered slots').length && Date.now() < end;) await wait(20);
+                const failedRead = harness.sent.filter(m => m.log?.taken);
+                parent.insertBefore(viewModify, next);
+                if (helper !== undefined) pageRoot.dataset.ffcsPageHelper = helper;
+                for (const end = Date.now() + 3000; loopActive && Date.now() < end;) await wait(20);
+                check('Reset list: a read that gets nothing sends an empty list (and leaves the slot list alone)',
+                    failedRead.length === 1 && failedRead[0].log.taken.courses?.length === 0 && !failedRead[0].log.taken.reset,
+                    JSON.stringify(failedRead.map(m => m.log.taken)));
+
+                const resetConfig = (courseCode, slot, faculty) => ({
+                    resetCourse: { courseCode, category: 'Discipline Core' },
+                    priorities: [{ courseCategory: 'Discipline Core', courseCode, courseType: 'AUTO',
+                        facultySlots: [{ facultyRule: 'contains', facultyValue: faculty, theorySlotRule: slot ? 'specific' : 'first', theorySlotValue: slot, labSlotRule: 'first' }] }]
+                });
+                const enter = () => document.getElementById('mailOTP').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+                const atCodeBox = async count => { for (const end = Date.now() + 15000; logs('then press Enter').length < count && Date.now() < end;) await wait(20); };
+
+                // A short code first (VTOP's own dialog, the run waits on), then the whole code and Enter. Open classes
+                // listed before yours (your faculty in another slot, your slot with another faculty) are not taken
+                REG.C15.theory.unshift({ cls: G('0298'), slot: 'B1+TB1', venue: 'SJT101', faculty: 'CHITRA M', seats: () => 40 },
+                    { cls: G('0299'), slot: 'A2+TA2', venue: 'SJT102', faculty: 'RAVI S', seats: () => 40 });
+                let stopped = waitForStop();
+                mock.requests.length = 0;
+                send('startAddMode', resetConfig('BXYZ330L', 'A2+TA2', 'CHITRA M'));
+                await atCodeBox(1);
+                const beforeEnter = mock.requests.join(',');
+                document.getElementById('mailOTP').value = '4K2';
+                enter();
+                for (const end = Date.now() + 3000; !logs('VTOP says: Enter E-Mail OTP').length && Date.now() < end;) await wait(20);
+                closeAlert();
+                document.getElementById('mailOTP').value = '4K2P9';
+                enter();
+                let stop = await stopped;
+                REG.C15.theory.splice(0, 2);
+                const requests = mock.requests.join(',');
+                check('Reset: the course is found in its real category first, deleted only after Enter, then the same class (faculty and slot) is sniped back with one Proceed',
+                    logs('BXYZ330L is listed under OE').length === 1 && /\bdeleteOtp$/.test(beforeEnter) && !beforeEnter.includes('deleteConfirm') &&
+                    logs('VTOP says: Enter E-Mail OTP & it should be 5 charaters.').length === 1 &&
+                    requests.endsWith('deleteConfirm,course,register') && mock.registerCalls === 1 &&
+                    mock.registered.BXYZ330L === G('0301') && stop.reason === 'finished' && notifications('dropped').length === 1,
+                    `before Enter ${beforeEnter}; requests ${requests}; registered ${JSON.stringify(mock.registered)}; ${stop.reason}`);
+
+                // Cancel on the code page: nothing dropped, nothing sniped
+                for (const end = Date.now() + 3000; loopActive && Date.now() < end;) await wait(20);
+                stopped = waitForStop();
+                send('startAddMode', resetConfig('BXYZ330L', 'A2+TA2', 'CHITRA M'));
+                await atCodeBox(2);
+                [...document.querySelectorAll('button')].find(button => button.textContent === 'Cancel').click();
+                stop = await stopped;
+                check('Reset: Cancel on the code page ends the run, the course stays yours and is not sniped',
+                    /not dropped/.test(stop.reason) && logs('BXYZ330L not dropped: the delete was cancelled on VTOP').length === 1 &&
+                    mock.registered.BXYZ330L === G('0301') && mock.registerCalls === 1, `${stop.reason}; ${logs(' not dropped').map(m => m.log.message)}`);
+
+                // A course no list has is never dropped: Delete is not even pressed
+                for (const end = Date.now() + 3000; loopActive && Date.now() < end;) await wait(20);
+                stopped = waitForStop();
+                mock.requests.length = 0;
+                send('startAddMode', resetConfig('PHY1001', '', 'FACULTY'));
+                stop = await stopped;
+                check('Reset: a course in none of the course lists is not dropped (Delete never pressed)',
+                    logs("PHY1001 not dropped: PHY1001 is in none of VTOP's course lists").length === 1 && !mock.requests.includes('delete'),
+                    `${stop.reason}; requests ${mock.requests.join(',')}`);
+            });
+
+            await scenario('Attendance reset: embedded lab, embedded project, theory + lab pair', async () => {
+                // As on vtopreg: View / Modify has a row per part and every Delete of the course carries its one course id,
+                // so one Delete drops theory and lab (or project) together. The preference is the one the overlay builds
+                const reset = async (courseCode, pref, settings = {}) => {
+                    for (const end = Date.now() + 3000; loopActive && Date.now() < end;) await wait(20);
+                    const stopped = waitForStop();
+                    const codeBoxes = logs('then press Enter').length;
+                    send('startAddMode', { ...settings, resetCourse: { courseCode, category: 'Discipline Core' },
+                        priorities: [{ courseCategory: 'Discipline Core', courseCode, courseType: 'AUTO', facultySlots: [pref] }] });
+                    for (const end = Date.now() + 15000; logs('then press Enter').length === codeBoxes && Date.now() < end;) await wait(20);
+                    document.getElementById('mailOTP').value = '4K2P9';
+                    document.getElementById('mailOTP').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+                    return stopped;
+                };
+                resetMock({ registered: { CSI2006: 'T2+L2', CSE4011: 'T15+P1' } });
+                let stop = await reset('CSI2006', { facultyRule: 'contains', facultyValue: 'KUMAR R', theorySlotRule: 'specific', theorySlotValue: 'B1', labSlotRule: 'specific', labSlotValue: 'L31+L32' });
+                const etl = `${stop.reason}, registered ${JSON.stringify(mock.registered)}`;
+                const etlBack = stop.reason === 'finished' && mock.registered.CSI2006 === 'T2+L2' && mock.registerCalls === 1;
+                stop = await reset('CSE4011', { facultyRule: 'contains', facultyValue: 'NAVEEN', theorySlotRule: 'specific', theorySlotValue: 'A2+TA2', labSlotRule: 'first' });
+                check('Reset: an embedded lab course comes back with the same theory and lab class, an embedded project course with its theory and project',
+                    etlBack && stop.reason === 'finished' && mock.registered.CSE4011 === 'T15+P1' && mock.registerCalls === 2,
+                    `embedded lab: ${etl}; embedded project: ${stop.reason}, registered ${JSON.stringify(mock.registered)}`);
+
+                // A B.Tech pair: deleting one half drops both (as on vtopreg). The lab half's row, under its own code, is not a
+                // clash for taking the pair back with "Skip slots that clash" on
+                resetMock({ registered: { BECE204L: 'T8+L23' }, timetable: [{ code: 'BECE204P', slot: 'L23+L24' }] });
+                stop = await reset('BECE204L', { facultyRule: 'contains', facultyValue: 'SURESH BABU N', theorySlotRule: 'specific', theorySlotValue: 'F1+TF1', labSlotRule: 'specific', labSlotValue: 'L23+L24' },
+                    { skipClashes: true });
+                check('Reset: a theory + lab pair comes back with the same theory and lab class; its own lab half is no clash',
+                    stop.reason === 'finished' && mock.registered.BECE204L === 'T8+L23' && mock.registerCalls === 1 && !logs('clashes').length,
+                    `${stop.reason}, registered ${JSON.stringify(mock.registered)}, ${logs('clash').map(m => m.log.message).join(' | ')}`);
+            });
+
+            await scenario('TH+LO pair', async () => {
+                resetMock();
+                const stopped = waitForStop();
+                send('start', {
+                    priorities: [{
+                        // The LO row's code: either row of the pair must open the theory + lab page.
+                        // One space in the name; VTOP's row has two ("SURESH BABU  N") and must still match
+                        courseCategory: 'DC', courseCode: 'BECE204P', courseType: 'TH+LO', facultySlots: [
+                            { facultyRule: 'contains', facultyValue: 'SURESH BABU N', theorySlotRule: 'contains', theorySlotValue: 'F1', labSlotRule: 'specific', labSlotValue: 'L23+L24' }
+                        ]
+                    }]
+                });
+                await stopped;
+                check('TH+LO: theory F1 of SURESH BABU N (page has a double space) + its lab L23+L24 registered (page re-rendered, theory kept ticked)',
+                    mock.registered.BECE204L === 'T8+L23' && mock.registerCalls === 1 && logs(' not registered:').length === 0,
+                    `registered ${JSON.stringify(mock.registered)}, calls ${mock.registerCalls}`);
+            });
+
+            await scenario('Auto course type', async () => {
+                resetMock();
+                const stopped = waitForStop();
+                send('start', {
+                    priorities: [
+                        // ETL on VTOP: theory, then a lab of that class
+                        { courseCategory: 'PC', courseCode: 'CSI2006', courseType: 'AUTO', facultySlots: [{ facultyRule: 'contains', facultyValue: 'KUMAR', theorySlotRule: 'specific', theorySlotValue: 'B1', labSlotRule: 'contains', labSlotValue: 'L31' }] },
+                        // LO row whose page lists theory and lab classes: a B.Tech pair, so TH+LO
+                        { courseCategory: 'DC', courseCode: 'BECE204P', courseType: 'AUTO', facultySlots: [{ facultyRule: 'contains', facultyValue: 'SURESH BABU N', theorySlotRule: 'contains', theorySlotValue: 'F1', labSlotRule: 'specific', labSlotValue: 'L23+L24' }] },
+                        // LO with lab rows only; the theory rule has nothing to apply to
+                        { courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'AUTO', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'first', labSlotRule: 'specific', labSlotValue: 'L5+L6' }] },
+                        // TH; the lab rule has nothing to apply to
+                        { courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'AUTO', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'first', labSlotRule: 'first' }] }
+                    ]
+                });
+                await stopped;
+                check('Auto: each course registered as the type VTOP lists (ETL, TH+LO pair, LO, TH)',
+                    JSON.stringify(mock.registered) === JSON.stringify({ CSI2006: 'T2+L2', BECE204L: 'T8+L23', CSE3002: 'L5', HUM1021: 'T5' }) &&
+                    logs(' not registered:').length === 0 && mock.registerCalls === 4,
+                    `registered ${JSON.stringify(mock.registered)}, calls ${mock.registerCalls}, ${logs(' not registered:').map(m => m.log.message).join(' | ')}`);
+                check('Auto: Live Activity says which type was found',
+                    ['CSI2006: type ETL on VTOP', 'BECE204P: type LO on VTOP', 'BECE204P: theory and lab together, registering as TH+LO',
+                        'CSE3002: type LO on VTOP', 'HUM1021: type TH on VTOP'].every(line => logs(line).length === 1),
+                    harness.sent.filter(m => /type|together/.test(m.log?.message || '') && m.log.type !== 'debug').map(m => m.log.message).join(' | '));
+            });
+
+            await scenario('VTOP\'s own checks: project slot, lab-only rows, refusals', async () => {
+                resetMock();
+                const stopped = waitForStop();
+                send('start', {
+                    priorities: [
+                        // ETP whose project component VTOP wants picked: the theory's own faculty, not the first row
+                        { courseCategory: 'UC', courseCode: 'CSE4011', courseType: 'ETP', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'first' }] },
+                        // Lab-only course listed in VTOP's main radio group, entered as Auto
+                        { courseCategory: 'UC', courseCode: 'CSE3012', courseType: 'AUTO', facultySlots: [{ facultyRule: 'contains', facultyValue: 'PRIYA', theorySlotRule: 'first', labSlotRule: 'contains', labSlotValue: 'L33' }] },
+                        // Its project is full: VTOP's own "Select the required ..." check refuses, no retries from Home
+                        { courseCategory: 'UC', courseCode: 'CSE4012', courseType: 'ETP', facultySlots: [{ facultyRule: 'first', theorySlotRule: 'first' }] }
+                    ]
+                });
+                await stopped;
+                check('VTOP checks: ETP registered with its project (same faculty), lab-only course read from the main table',
+                    mock.registered.CSE4011 === 'T15+P1' && mock.registered.CSE3012 === 'L33',
+                    `registered ${JSON.stringify(mock.registered)}`);
+                check('VTOP checks: its own refusal ("Select the required ...") ends the course at once, with its words',
+                    logs('CSE4012 not registered: Select the required Embedded Project Component').length === 1 && logs('from Home (').length === 0,
+                    logs(' not registered:').concat(logs('from Home (')).map(m => m.log.message).join(' | '));
+            });
+
+            await scenario('Seat Sniper: VTOP signs you out', async () => {
+                resetMock({ loSeats: () => 0, expired: { course: 1 } });
+                const stopped = waitForStop();
+                send('startAddMode', {
+                    priorities: [{ courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO', facultySlots: [{ facultyRule: 'first' }] }]
+                });
+                const end = await stopped;
+                check('Sign-out: the run stops at once with the reason, and Discord hears about it',
+                    end.reason === 'VTOP signed you out (session expired)' && logs('VTOP signed you out (session expired). Sign in again').length === 1 &&
+                    notifications('stopped').length === 1 && !isRunning,
+                    `reason "${end.reason}", stopped events ${notifications('stopped').length}`);
+            });
+
+            await scenario('Seat Sniper: trouble, then back to normal', async () => {
+                const backoff = SNIPER_ERROR_BACKOFF_MS;
+                SNIPER_ERROR_BACKOFF_MS = 50;
+                // Every Proceed fails 20 times in a row (VTOP down): 5 checks fail, then the seat is there
+                resetMock({ error: { course: 20 }, loSeats: () => 1 });
+                const stopped = waitForStop();
+                send('startAddMode', {
+                    priorities: [{ courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO', facultySlots: [{ facultyRule: 'first' }] }]
+                });
+                const end = await stopped;
+                SNIPER_ERROR_BACKOFF_MS = backoff;
+                const checks = notifications('check').map(m => m.log.notify);
+                check('Trouble: one warning after 5 failed checks (stuck VTOP counts), one "normal again", then registered',
+                    notifications('trouble').length === 1 && notifications('recovered').length === 1 && mock.registered.CSE3002 === 'L5' &&
+                    end.reason === 'finished' && checks.length === 6 && checks[0].result === 'failed: VTOP is stuck loading' &&
+                    checks[5].result === 'registered L5+L6' && checks.every(c => c.courseCode === 'CSE3002' && c.priority === 1),
+                    `trouble ${notifications('trouble').length}, recovered ${notifications('recovered').length}, checks ${checks.map(c => c.result).join(' / ')}, reason ${end.reason}`);
+            });
+
+            await scenario('Unknown page mid-course', async () => {
+                resetMock({ unknown: { category: 1, course: 1 } });
+                const started = performance.now();
+                const stopped = waitForStop();
+                send('start', {
+                    priorities: [
+                        { courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] },
+                        { courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO', facultySlots: [{ facultyRule: 'first' }] }
+                    ]
+                });
+                await stopped;
+                const elapsed = performance.now() - started;
+                check('Unknown page: goes Home and resumes the course (no skip, no timeout wait)',
+                    mock.registered.HUM1021 === 'T5' && mock.registered.CSE3002 === 'L5' && logs(' not registered:').length === 0 &&
+                    logs('from Home (').length === 2 && elapsed < 3000,
+                    `${JSON.stringify(mock.registered)}, retries ${logs('from Home (').length}, ${Math.round(elapsed)} ms`);
+            });
+
+            await scenario('Seat Sniper with a seat VTOP keeps rejecting', async () => {
+                resetMock();
+                const stopped = waitForStop();
+                // MEENA's C1 seat is open but always clashes: the sniper retries it until stopped
+                send('startAddMode', {
+                    priorities: [{ courseCategory: 'PC', courseCode: 'CSE1001', courseType: 'TH', facultySlots: [{ facultyRule: 'contains', facultyValue: 'MEENA' }] }]
+                });
+                await wait(1500);
+                send('stopAddMode');
+                await stopped;
+                check('Sniper: one "Seat open" Discord message, not one per rejected retry',
+                    notifications('seatFound').length === 1 && mock.registerCalls >= 3,
+                    `seatFound ${notifications('seatFound').length}, register calls ${mock.registerCalls}`);
+            });
+
+            await scenario('Stop then immediate START', async () => {
+                resetMock({ loSeats: () => 0 });
+                const priorities = [{ courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO', facultySlots: [{ facultyRule: 'first' }] }];
+                send('startAddMode', { priorities });
+                await wait(500);
+                const stopped = waitForStop();
+                send('stopAddMode');
+                send('startAddMode', { priorities });
+                await stopped;
+                check('Restart while unwinding is refused', logs('Previous run is still stopping').length === 1 && !isRunning);
+                await wait(500);
+                const stoppedAgain = waitForStop();
+                send('startAddMode', { priorities });
+                await wait(300);
+                send('stop'); // FFCS-named stop also stops the sniper
+                await stoppedAgain;
+                check('Plain "stop" stops Seat Sniper', !isRunning);
+            });
+
+            await scenario('FFCS with failed requests', async () => {
+                // Failed requests (VTOP reports the error) are retried at once: the run must not wait out a timeout
+                LOAD_TIMEOUT_MS = 5000;
+                resetMock({ error: { category: 1, course: 1, labs: 1, home: 1, register: 1 } });
+                const stopped = waitForStop();
+                const started = Date.now();
+                send('start', { priorities: FFCS_PRIORITIES });
+                await stopped;
+                const elapsed = Date.now() - started;
+                LOAD_TIMEOUT_MS = 10000;
+                check('Failed: same registrations despite failed category/course/lab/home/register requests',
+                    JSON.stringify(mock.registered) === JSON.stringify(FFCS_EXPECTED), JSON.stringify(mock.registered));
+                check('Failed: every injected failure happened, Register never clicked twice on one page',
+                    mock.failed.length === 5 && mock.registerCalls === 5, `${mock.failed.join(',')}, register calls ${mock.registerCalls}`);
+                check('Failed: retried at once, no timeout waited out', elapsed < 5000, `${elapsed} ms`);
+                check('Failed: Live Activity says the request failed',
+                    logs('VTOP request failed (').length === 4, logs('VTOP request failed (').map(m => m.log.message).join(' | '));
+            });
+
+            // VTOP requests that never answer: the loader stays up forever (shortened timeout keeps the test quick)
+            LOAD_TIMEOUT_MS = 300;
+
+            await scenario('FFCS with stuck loaders', async () => {
+                // course: 4 = every click of the first Proceed fails, so the whole course is retried
+                resetMock({ fail: { category: 1, course: 4, labs: 1, home: 1, register: 1 } });
+                const stopped = waitForStop();
+                send('start', { priorities: FFCS_PRIORITIES });
+                await stopped;
+                check('Stuck: same registrations despite stuck category/course/lab/home/register requests',
+                    JSON.stringify(mock.registered) === JSON.stringify(FFCS_EXPECTED), JSON.stringify(mock.registered));
+                check('Stuck: lost Register response is not clicked again (list shows it registered)',
+                    mock.registerCalls === 4, `register calls ${mock.registerCalls}`);
+                check('Stuck: every injected failure happened',
+                    mock.failed.length === 8, mock.failed.join(','));
+                check('Stuck: course retried after exhausted clicks and after unclear result',
+                    logs('from Home (').length === 2, logs('from Home (').length);
+            });
+
+            await scenario('Seat Sniper with stuck loaders', async () => {
+                // The first Proceed (from the list) and the second (the kept button, never on the page) get stuck
+                resetMock({ loSeats: opens => { if (opens === 1) mock.fail.course = 1; return opens >= 2 ? 1 : 0; }, fail: { course: 1 } });
+                const stopped = waitForStop();
+                send('startAddMode', {
+                    priorities: [{ courseCategory: 'PC', courseCode: 'CSE3002', courseType: 'LO', facultySlots: [{ facultyRule: 'first' }] }]
+                });
+                await stopped;
+                check('Sniper stuck: recovers from a stuck Proceed, the kept one too (clicked again), and registers',
+                    mock.registered.CSE3002 === 'L5' && mock.registerCalls === 1 && mock.failed.join(',') === 'course,course' &&
+                    mock.requests.join(',') === 'category,course,course,course,course,register',
+                    `registered ${mock.registered.CSE3002}, calls ${mock.registerCalls}, failed ${mock.failed.join(',')}, requests ${mock.requests.join(',')}`);
+            });
+
+            LOAD_TIMEOUT_MS = 10000;
+
+            // ---- Gmail OTP autofill on the delete / modify-slot pages (scripts/gmail-otp.js, Gmail stubbed) ----
+            // OTP rows as on VTOP: delete page (prefix and box side by side), modify page (prefix in its own cell)
+            const showOtpPage = (kind, prefix) => render(kind === 'delete' ? `
+                <form role="form" name="DeleteConfirmation" id="DeleteConfirmation" method="post" autocomplete="off">
+                    <table><tbody><tr>
+                        <td><span style="font-weight: bold;">${prefix} - </span></td>
+                        <td><input type="text" class="form-control" name="mailOTP" id="mailOTP" maxlength="5"></td>
+                    </tr></tbody></table>
+                </form>` : `
+                <form role="form" name="ModifySlot" id="ModifySlot" method="post" autocomplete="off">
+                    <table><tbody>
+                        <tr><td>D1+TD1</td><td>SJT402</td><td>ETHNUS (APT)</td><td><input type="radio" name="courseOption" checked><span>63</span></td></tr>
+                        <tr>
+                            <td><b>E-Mail OTP</b></td>
+                            <td><span>${prefix} - </span></td>
+                            <td colspan="3"><div class="col-md-6 form-group"><input type="text" class="form-control" name="mailOTP" id="mailOTP" maxlength="5"></div></td>
+                        </tr>
+                    </tbody></table>
+                </form>`);
+            const otpBox = () => document.getElementById('mailOTP');
+            const otpStatus = () => document.getElementById('ffcs-otp-status')?.textContent || '';
+            const waitFor = async (condition, ms) => {
+                for (const end = Date.now() + ms; !condition() && Date.now() < end;) await wait(25);
+            };
+            // Fake inbox: prefix -> code; the background half answers from it like the real feed would
+            let inbox = {};
+            const mailbox = '21abc0001@vitstudent.ac.in';
+            harness.gmail = message => ({ mailbox, code: inbox[message.prefix] || null });
+
+            harness.sent.length = 0;
+            harness.storage = { gmailOtpEnabled: true, gmailOtpAccount: mailbox };
+            inbox = { EZN: '48213' };
+            showOtpPage('delete', 'EZN');
+            await waitFor(() => otpBox().value, 2000);
+            check('Gmail OTP (delete): fills the EZN code, names the mailbox, asks with the page prefix',
+                otpBox().value === '48213' &&
+                otpStatus() === `Code filled from ${mailbox}: prefix EZN matches this page. Check it, then press the button.` &&
+                harness.sent.some(m => m.type === 'GMAIL_OTP' && m.prefix === 'EZN' && m.length === 5 && m.account === mailbox),
+                `value "${otpBox().value}", status "${otpStatus()}"`);
+
+            inbox = { JPH: '7A0C5' };
+            showOtpPage('modify', 'JPH');
+            await waitFor(() => otpBox().value, 2000);
+            check('Gmail OTP (modify slot): prefix read from its own cell, code filled',
+                otpBox().value === '7A0C5' && harness.sent.some(m => m.type === 'GMAIL_OTP' && m.prefix === 'JPH'),
+                `value "${otpBox().value}", status "${otpStatus()}"`);
+
+            // Another delete right after, nothing pressed in Settings: waits for the new email, then fills
+            showOtpPage('delete', 'QRS');
+            await waitFor(() => /^Checking/.test(otpStatus()), 2000);
+            const waitingStatus = otpStatus();
+            inbox.QRS = '55120';
+            await waitFor(() => otpBox().value, 7000);
+            check('Gmail OTP: next OTP page works on its own, waits for the email, then fills',
+                waitingStatus === `Checking ${mailbox} for the OTP email with prefix QRS...` && otpBox().value === '55120',
+                `waiting "${waitingStatus}", value "${otpBox().value}"`);
+
+            // Signed out of Gmail: says so, keeps trying, fills once signed in (no Check Gmail needed)
+            harness.gmail = () => ({ error: `not signed in to Gmail as ${mailbox} in this browser` });
+            showOtpPage('delete', 'TUV');
+            await waitFor(() => /not signed in/.test(otpStatus()), 2000);
+            const signedOutStatus = otpStatus();
+            inbox = { TUV: '90817' };
+            harness.gmail = message => ({ mailbox, code: inbox[message.prefix] || null });
+            await waitFor(() => otpBox().value, 7000);
+            check('Gmail OTP: not signed in is shown, and it carries on by itself after signing in',
+                /not signed in to Gmail.*Still trying/.test(signedOutStatus) && otpBox().value === '90817',
+                `"${signedOutStatus}" -> "${otpBox().value}"`);
+
+            // A Gmail tab reports the new email: the page checks right away instead of at its next 1 s poll
+            showOtpPage('modify', 'NUD');
+            await waitFor(() => /^Checking/.test(otpStatus()), 2000);
+            await wait(100); // the page is now waiting for its next poll
+            inbox.NUD = '24680';
+            const nudgedAt = performance.now();
+            harness.listeners.forEach(listener => listener({ type: 'GMAIL_OTP_NUDGE' }, {}, () => {}));
+            await waitFor(() => otpBox().value, 2000);
+            const nudgeMs = performance.now() - nudgedAt;
+            check('Gmail OTP: a "new OTP email" signal from the Gmail tab fills at once, not at the next poll',
+                otpBox().value === '24680' && nudgeMs < 400, `${Math.round(nudgeMs)} ms, value "${otpBox().value}"`);
+
+            // Stacked conversation: Gmail keeps showing an older OTP; after 15 s the note says how to fix it
+            harness.gmail = message => inbox[message.prefix]
+                ? { mailbox, code: inbox[message.prefix] }
+                : { mailbox, code: null, otpEmails: 1, prefixes: ['JPH'], gmailTab: false };
+            showOtpPage('modify', 'PFR');
+            await wait(3000);
+            const earlyStatus = otpStatus();
+            await waitFor(() => /keep .* open in a Gmail tab/.test(otpStatus()), 16000);
+            const hintStatus = otpStatus();
+            inbox.PFR = 'zQyb8';
+            await waitFor(() => otpBox().value, 3000);
+            check('Gmail OTP: no Gmail tab and no code after 15 s -> note suggests opening Gmail; still fills later',
+                earlyStatus === `Checking ${mailbox} for the OTP email with prefix PFR...` &&
+                hintStatus === `Checking ${mailbox} for prefix PFR. For the fastest, most reliable fill, keep ${mailbox} open in a Gmail tab (Conversation view off): Gmail's feed hides newer OTPs behind older unread ones.` && otpBox().value === 'zQyb8',
+                `early "${earlyStatus}" / hint "${hintStatus}" / value "${otpBox().value}"`);
+            harness.gmail = message => ({ mailbox, code: inbox[message.prefix] || null });
+
+            // Off: no Gmail request; turning it on while the page is open fills without reopening the page
+            harness.sent.length = 0;
+            harness.storage = { gmailOtpEnabled: false };
+            inbox = { WXY: '31415' };
+            showOtpPage('delete', 'WXY');
+            await wait(600);
+            const offOk = otpBox().value === '' && !harness.sent.some(m => m.type === 'GMAIL_OTP');
+            harness.storage = { gmailOtpEnabled: true, gmailOtpAccount: '' };
+            await waitFor(() => otpBox().value, 7000);
+            check('Gmail OTP: off sends nothing; switching it on applies to the open page',
+                offOk && otpBox().value === '31415', `off ok ${offOk}, value "${otpBox().value}"`);
+            harness.storage = {};
+
+            // ---- Discord service: queue, rate limits, rejected messages (fetch stubbed, nothing leaves the page) ----
+            const { discordService } = await import('../overlay/discord-service.js');
+            const realFetch = window.fetch;
+            const posts = [];
+            let replies = [];
+            window.fetch = async (url, options) => {
+                posts.push(JSON.parse(options.body).embeds[0]);
+                const reply = replies.shift() || { status: 204 };
+                return new Response(reply.body ?? null, { status: reply.status });
+            };
+            discordService.init('https://discord.example/api/webhooks/test', true);
+            discordService.rateLimitDelay = 20;
+            // Poll instead of fixed waits: a throttled background tab runs timers late
+            const until = async (condition, ms) => {
+                for (const end = Date.now() + ms; !condition() && Date.now() < end;) await wait(20);
+            };
+
+            replies = [{ status: 429, body: JSON.stringify({ retry_after: 0.05 }) }];
+            discordService.send({ title: 'A', description: 'a' });
+            discordService.send({ title: 'B', description: 'b' });
+            await until(() => posts.length >= 3, 5000);
+            check('Discord: a rate-limited (429) message is resent once, order kept',
+                posts.map(p => p.title).join(',') === 'A,A,B', posts.map(p => p.title).join(','));
+
+            posts.length = 0;
+            replies = [{ status: 429, body: 'not json' }];
+            discordService.send({ title: 'C', description: 'c' });
+            await wait(500);
+            const sentEarly = posts.length;
+            await until(() => posts.length >= 2, 6000);
+            check('Discord: 429 without retry_after waits ~2 s instead of resending at once',
+                sentEarly === 1 && posts.length === 2, `after 0.5 s: ${sentEarly}, in the end: ${posts.length}`);
+
+            posts.length = 0;
+            discordService.send({ title: 'x'.repeat(300), description: '' });
+            await until(() => posts.length >= 1, 5000);
+            check('Discord: empty description left out, title cut to 256 characters',
+                posts.length === 1 && !('description' in posts[0]) && posts[0].title.length === 256, JSON.stringify(posts[0] || null).slice(0, 80));
+
+            posts.length = 0;
+            replies = [{ status: 404 }];
+            const errors = [];
+            const realError = console.error;
+            console.error = (...args) => { errors.push(args.join(' ')); realError(...args); };
+            discordService.send({ title: 'D', description: 'd' });
+            discordService.send({ title: 'E', description: 'e' });
+            await until(() => posts.length >= 2, 5000);
+            console.error = realError;
+            check('Discord: a rejected message (404) is logged and the queue carries on',
+                errors.some(e => e.includes('HTTP 404')) && posts.map(p => p.title).join(',') === 'D,E',
+                `${errors.join(' | ')} / ${posts.map(p => p.title).join(',')}`);
+            window.fetch = realFetch;
+
+            // ---- Overlay: auto start and the run settings (the real overlay.html / overlay.js in a shadow root) ----
+            harness.storage = {
+                mode: 'add', sniperOrder: 'loop', clickDelayMs: 150, registrationDelayMs: 1200, sniperWaitMs: 700, sniperPerMinute: 30, stopOnFailure: true,
+                priorities: [{ courseCategory: 'UC', courseCode: 'HUM1021', courseType: 'TH', facultySlots: [{ facultyRule: 'first' }] }]
+            };
+            harness.local = { autoStart: true }; // armed before this page loaded
+            render('<div>Course registration opens at 09:00</div>'); // not the category page yet
+            const host = document.createElement('div');
+            document.body.appendChild(host);
+            const shadow = host.attachShadow({ mode: 'open' });
+            const overlayDoc = new DOMParser().parseFromString(await (await fetch('../overlay/overlay.html')).text(), 'text/html');
+            const wrapper = document.createElement('div');
+            wrapper.className = 'overlay-wrapper';
+            wrapper.append(...Array.from(overlayDoc.body.children).filter(el => el.tagName !== 'SCRIPT'));
+            shadow.appendChild(wrapper);
+            harness.sent.length = 0;
+            const listenersBefore = harness.listeners.length;
+            (await import('../overlay/overlay.js')).initOverlay(shadow);
+            const overlayListener = harness.listeners[listenersBefore]; // this overlay's own (a tab's messages reach only its overlay)
+
+            const relayedStart = () => harness.sent.find(m => m.type === 'RELAY_TO_CONTENT' && /^start/.test(m.payload?.action));
+            await waitFor(() => wrapper.classList.contains('auto-armed'), 2000);
+            await wait(300);
+            const waitedArmed = wrapper.classList.contains('auto-armed') && shadow.getElementById('autoStartToggle').checked && !relayedStart() &&
+                !!document.getElementById('ffcs-edge-glow');
+            showCategory();
+            await waitFor(relayedStart, 2000);
+            const start = relayedStart();
+            check('Auto start: edge glow around the window while armed, presses START once the category page appears, then disarms',
+                waitedArmed && start?.payload.action === 'startAddMode' && !wrapper.classList.contains('auto-armed') &&
+                !document.getElementById('ffcs-edge-glow') &&
+                harness.local.autoStart === false && harness.sent.filter(m => m.type === 'RELAY_TO_CONTENT').length === 1,
+                `armed and waiting ${waitedArmed}, start ${JSON.stringify(start?.payload.action)}, glow ${wrapper.classList.contains('auto-armed')}, stored ${harness.local.autoStart}`);
+            const config = start?.payload.config || {};
+            check('Settings: Seat Sniper order, both delays and the Seat Sniper pace load into Settings and go out with START',
+                config.sniperOrder === 'loop' && config.clickDelayMs === 150 && config.registrationDelayMs === 1200 &&
+                config.sniperWaitMs === 700 && config.sniperPerMinute === 30 &&
+                shadow.getElementById('sniperOrderSelect').value === 'loop' && shadow.getElementById('clickDelayInput').value === '150' &&
+                shadow.getElementById('sniperWaitInput').value === '700' && shadow.getElementById('sniperPerMinuteInput').value === '30' &&
+                shadow.getElementById('clickDelayInput').disabled && shadow.getElementById('sniperPerMinuteInput').disabled &&
+                shadow.getElementById('activityLog').textContent.includes('700 ms between checks, at most 30 checks a minute'),
+                JSON.stringify({ sniperOrder: config.sniperOrder, clickDelayMs: config.clickDelayMs, registrationDelayMs: config.registrationDelayMs,
+                    sniperWaitMs: config.sniperWaitMs, sniperPerMinute: config.sniperPerMinute }));
+            const delayInput = shadow.getElementById('registrationDelayInput');
+            harness.listeners.forEach(listener => listener({ action: 'automationStopped', success: true }, {}, () => {}));
+            delayInput.value = '-5';
+            delayInput.dispatchEvent(new Event('change'));
+            await wait(50);
+            check('Settings: a delay below 0 is saved as 0', delayInput.value === '0' && harness.storage.registrationDelayMs === 0,
+                `box "${delayInput.value}", stored ${harness.storage.registrationDelayMs}`);
+
+            // Reported: "Stop after an unsuccessful priority" off, yet the run stopped at the first failure. A second
+            // VTOP tab's overlay turns it off; this one (opened while it was on) must follow, not send its old value
+            const host2 = document.createElement('div');
+            document.body.appendChild(host2);
+            const shadow2 = host2.attachShadow({ mode: 'open' });
+            const wrapper2 = document.createElement('div');
+            wrapper2.className = 'overlay-wrapper';
+            const overlayDoc2 = new DOMParser().parseFromString(await (await fetch('../overlay/overlay.html')).text(), 'text/html');
+            wrapper2.append(...Array.from(overlayDoc2.body.children).filter(el => el.tagName !== 'SCRIPT'));
+            shadow2.appendChild(wrapper2);
+            (await import('../overlay/overlay.js')).initOverlay(shadow2);
+            await waitFor(() => shadow2.getElementById('stopOnFailureToggle').checked, 2000);
+            shadow2.getElementById('stopOnFailureToggle').click(); // off, in the other tab
+            await wait(100);
+            harness.sent.length = 0;
+            shadow.getElementById('startBtn').click(); // START in this tab
+            await waitFor(relayedStart, 2000);
+            check('Settings: a switch turned off in another tab is off here too, and START sends it off',
+                harness.storage.stopOnFailure === false && !shadow.getElementById('stopOnFailureToggle').checked &&
+                relayedStart()?.payload.config.stopOnFailure === false,
+                `stored ${harness.storage.stopOnFailure}, this tab shows ${shadow.getElementById('stopOnFailureToggle').checked}, sent ${relayedStart()?.payload.config.stopOnFailure}`);
+            harness.listeners.forEach(listener => listener({ action: 'automationStopped', success: true }, {}, () => {}));
+
+            const takenSection = shadow.getElementById('takenSection');
+            const hiddenWhileOff = takenSection.style.display === 'none';
+            harness.sent.length = 0;
+            shadow.getElementById('skipClashesToggle').click(); // on: the section shows and your slots are read now
+            await wait(100);
+            const askedToRead = harness.sent.some(m => m.type === 'RELAY_TO_CONTENT' && m.payload?.action === 'readSlots');
+            const takenLog = { type: 'debug', message: 'Slot E1+TE1 taken by MAT1001', taken: { courseCode: 'MAT1001', slot: 'E1+TE1', source: 'before' } };
+            harness.listeners.forEach(listener => listener({ action: 'activityLog', log: takenLog }, {}, () => {}));
+            await wait(50);
+            check('Slots Taken: hidden while the setting is off; switching it on shows it, reads your slots, lists them',
+                hiddenWhileOff && askedToRead && takenSection.style.display === 'block' &&
+                shadow.getElementById('takenTitle').textContent === 'Slots Taken (1)' &&
+                shadow.getElementById('takenList').textContent === 'E1+TE1MAT1001' &&
+                harness.local.takenSlots?.length === 1,
+                `hidden while off ${hiddenWhileOff}, read asked ${askedToRead}, shown ${takenSection.style.display}, "${shadow.getElementById('takenList').textContent}"`);
+
+            // Reported: after START the list went blank (START didn't even pass the setting on). It stays until the run's
+            // own read sends a fresh one, and START tells the engine to do that read
+            harness.sent.length = 0;
+            shadow.getElementById('startBtn').click();
+            await wait(50);
+            const keptAtStart = shadow.getElementById('takenList').textContent === 'E1+TE1MAT1001' &&
+                harness.sent.find(m => m.type === 'RELAY_TO_CONTENT' && /^start/.test(m.payload?.action))?.payload.config.skipClashes === true;
+            const deliverTaken = taken => harness.listeners.forEach(listener => listener({ action: 'activityLog', log: { type: 'debug', message: 'taken', taken } }, {}, () => {}));
+            deliverTaken({ reset: true });
+            deliverTaken({ courseCode: 'PHY1001', slot: 'L9+L10', source: 'before' });
+            await wait(50);
+            check('Slots Taken: START keeps the list; the run\'s fresh read replaces it',
+                keptAtStart && shadow.getElementById('takenList').textContent === 'L9+L10PHY1001',
+                `kept ${keptAtStart}, now "${shadow.getElementById('takenList').textContent}"`);
+            harness.listeners.forEach(listener => listener({ action: 'automationStopped', success: true }, {}, () => {}));
+
+            // Attendance Reset (Seat Sniper): your courses from View / Modify; RESET drops one and snipes the same class back
+            const resetSection = shadow.getElementById('resetSection');
+            const modeToggle = shadow.getElementById('modeToggle');
+            const wasSniper = modeToggle.checked;
+            if (wasSniper) modeToggle.click(); // FFCS Mode first: the section is hidden there
+            const hiddenInFfcs = resetSection.style.display === 'none';
+            modeToggle.click(); // Seat Sniper
+            deliverTaken({ reset: true, courses: [
+                { courseCode: 'BXYZ401L', slot: 'F1+TF1', kind: 'Theory Only', category: 'Discipline Core', faculty: 'ESHA N', canDelete: true },
+                { courseCode: 'BXYZ401P', slot: 'L37+L38', kind: 'Lab Only', category: 'Discipline Core', faculty: 'FARAH Q', canDelete: true },
+                { courseCode: 'BXYZ302P', slot: 'E1+TE1', kind: 'Soft Skill', category: 'Open Elective', faculty: 'FACE (APT)', canDelete: false }
+            ] });
+            await wait(50);
+            const resetToggle = shadow.getElementById('resetToggle');
+            // The mock doesn't load overlay.css, so this checks the class that hides the list there
+            const closedAtFirst = resetSection.classList.contains('collapsed') && resetToggle.getAttribute('aria-expanded') === 'false';
+            resetToggle.click();
+            check('Attendance Reset: a dropdown, closed until its title is clicked; open or closed is remembered',
+                closedAtFirst && !resetSection.classList.contains('collapsed') && resetToggle.getAttribute('aria-expanded') === 'true' && harness.local.resetOpen === true,
+                JSON.stringify({ closedAtFirst, classes: resetSection.className, saved: harness.local.resetOpen }));
+            const resetButtons = [...shadow.getElementById('resetList').querySelectorAll('button')];
+            harness.sent.length = 0;
+            resetButtons.find(button => button.dataset.code === 'BXYZ401P')?.click();
+            await wait(50);
+            const resetStart = harness.sent.find(m => m.type === 'RELAY_TO_CONTENT' && m.payload?.action === 'startAddMode')?.payload.config;
+            const resetPref = resetStart?.priorities[0]?.facultySlots[0];
+            check('Attendance Reset: shown in Seat Sniper mode, a RESET per course VTOP lets you delete; RESET starts Seat Sniper for that one course, same class (with its pair\'s theory)',
+                hiddenInFfcs && resetSection.style.display === 'block' && resetButtons.map(button => button.dataset.code).join() === 'BXYZ401L,BXYZ401P' &&
+                resetStart?.resetCourse?.courseCode === 'BXYZ401P' && resetStart.resetCourse.category === 'Discipline Core' && resetStart.priorities.length === 1 &&
+                resetStart.priorities[0].courseType === 'AUTO' && resetPref.facultyRule === 'contains' && resetPref.facultyValue === 'ESHA N' &&
+                resetPref.theorySlotRule === 'specific' && resetPref.theorySlotValue === 'F1+TF1' && resetPref.labSlotRule === 'specific' && resetPref.labSlotValue === 'L37+L38' &&
+                resetButtons.every(button => button.disabled) && harness.local.resetCourses?.length === 3,
+                JSON.stringify({ hiddenInFfcs, shown: resetSection.style.display, codes: resetButtons.map(button => button.dataset.code), resetStart }));
+            harness.listeners.forEach(listener => listener({ action: 'automationStopped', success: true }, {}, () => {}));
+
+            // Embedded courses as on vtopreg's View / Modify: a row per part under one code; the project row has the theory's slot
+            deliverTaken({ reset: true, courses: [
+                { courseCode: 'CXYZ308', slot: 'E1+TE1', kind: 'Embedded Theory', category: 'Programme Elective', faculty: 'GITA R', canDelete: true },
+                { courseCode: 'CXYZ308', slot: 'L37+L38', kind: 'Embedded Lab', category: 'Programme Elective', faculty: 'GITA R', canDelete: true },
+                { courseCode: 'MXYZ304', slot: 'B1+TB1', kind: 'Embedded Theory', category: 'Specialization Elective', faculty: 'HARI K', canDelete: true },
+                { courseCode: 'MXYZ304', slot: 'B1+TB1', kind: 'Embedded Project', category: 'Specialization Elective', faculty: 'HARI K', canDelete: true }
+            ] });
+            await wait(50);
+            const embeddedList = shadow.getElementById('resetList').textContent;
+            const resetPrefOf = async code => {
+                harness.sent.length = 0;
+                shadow.querySelector(`#resetList button[data-code="${code}"]`)?.click();
+                await wait(50);
+                harness.listeners.forEach(listener => listener({ action: 'automationStopped', success: true }, {}, () => {}));
+                return harness.sent.find(m => m.type === 'RELAY_TO_CONTENT' && m.payload?.action === 'startAddMode')?.payload.config.priorities[0].facultySlots[0];
+            };
+            const etlPref = await resetPrefOf('CXYZ308');
+            const etpPref = await resetPrefOf('MXYZ304');
+            check('Attendance Reset: an embedded course is one RESET; embedded lab takes theory and lab slot from its rows, embedded project its theory slot',
+                embeddedList === 'E1+TE1, L37+L38CXYZ308 · GITA RRESETB1+TB1MXYZ304 · HARI KRESET' &&
+                etlPref?.facultyValue === 'GITA R' && etlPref.theorySlotRule === 'specific' && etlPref.theorySlotValue === 'E1+TE1' &&
+                etlPref.labSlotRule === 'specific' && etlPref.labSlotValue === 'L37+L38' &&
+                etpPref?.facultyValue === 'HARI K' && etpPref.theorySlotValue === 'B1+TB1' && etpPref.labSlotRule === 'first',
+                JSON.stringify({ embeddedList, etlPref, etpPref }));
+
+            // REFRESH that could read nothing: the list empties (no stale RESET buttons); Slots Taken keeps its slots
+            const slotsBefore = JSON.stringify(harness.local.takenSlots);
+            deliverTaken({ courses: [] });
+            await wait(50);
+            const resetListNow = shadow.getElementById('resetList');
+            check('Attendance Reset: a REFRESH that reads nothing empties the list, and Slots Taken keeps what it had',
+                !resetListNow.querySelector('button') && /Press REFRESH/.test(resetListNow.textContent) && harness.local.resetCourses?.length === 0 &&
+                JSON.stringify(harness.local.takenSlots) === slotsBefore,
+                JSON.stringify({ list: resetListNow.textContent, stored: harness.local.resetCourses, slotsBefore, slotsNow: harness.local.takenSlots }));
+            if (!wasSniper) modeToggle.click(); // the mode it had
+
+            // Discord: the start lists the courses, a registration names slot and faculty, the end sums up the run
+            const discordPosts = [];
+            window.fetch = async (url, options) => {
+                if (!String(url).startsWith('https://discord.example/')) return realFetch(url, options);
+                discordPosts.push(typeof options.body === 'string' ? JSON.parse(options.body).embeds[0] : { title: '(multipart)' });
+                return new Response(null, { status: 204 });
+            };
+            await chrome.storage.sync.set({ discordEnabled: true, discordWebhook: 'https://discord.example/api/webhooks/overlay' });
+            await wait(50);
+            shadow.getElementById('startBtn').click();
+            await wait(50);
+            const toThisOverlay = message => overlayListener(message, {}, () => {});
+            toThisOverlay({ action: 'activityLog', log: { type: 'success', message: 'HUM1021 registered',
+                notify: { kind: 'registered', courseCode: 'HUM1021', slot: 'E1', faculty: 'ANY', message: 'Registered Successfully', priority: 1 },
+                outcome: { courseCode: 'HUM1021', courseType: 'TH', status: 'registered', reason: 'Registered Successfully' } } });
+            toThisOverlay({ action: 'automationStopped', success: true, reason: 'finished' });
+            await until(() => discordPosts.length >= 3, 3000);
+            check('Discord: the start lists the courses, a registration names slot and faculty, the end sums up the run',
+                discordPosts[0]?.title === 'Seat Sniper started (1 course)' && /1\. HUM1021 \(TH\), UC/.test(discordPosts[0]?.description) &&
+                discordPosts[1]?.title === 'Registered: HUM1021' && /Slot E1 with ANY/.test(discordPosts[1]?.description) &&
+                discordPosts[2]?.title === 'Seat Sniper finished' && /Registered: HUM1021/.test(discordPosts[2]?.description) &&
+                !harness.local.activeRun,
+                JSON.stringify(discordPosts.map(post => [post.title, post.description])));
+
+            // Commands typed in Discord (background.js reads them with the bot token): "!status" and "@bot ss" get an
+            // answer, chat does not. No screenshot here (the harness has no background), so Discord hears why
+            discordPosts.length = 0;
+            const discordInbox = ['hello there', '!status', '<@123> ss'];
+            harness.reply = message => (message.type === 'DISCORD_COMMANDS' ? { commands: discordInbox.splice(0) } : undefined);
+            const tokenInput = shadow.getElementById('discordBotTokenInput');
+            tokenInput.value = ' bot-token ';
+            tokenInput.dispatchEvent(new Event('change'));
+            await until(() => discordPosts.length >= 2, 9000);
+            const asked = harness.sent.find(m => m.type === 'DISCORD_COMMANDS');
+            check('Discord commands: !status and @bot ss are answered, chat is not; the token stays on this computer',
+                discordPosts.map(post => post.title).join() === 'FFCS Ninja status,No screenshot' &&
+                /reload FFCS NINJA/.test(discordPosts[1]?.description) &&
+                asked?.token === 'bot-token' && asked?.webhook === 'https://discord.example/api/webhooks/overlay' &&
+                harness.local.discordBotToken === 'bot-token' && !('discordBotToken' in harness.storage),
+                JSON.stringify(discordPosts.map(post => [post.title, post.description])));
+            discordPosts.length = 0;
+            discordInbox.push('!help', '!nonsense', 'ss', '<@1> !log');
+            await until(() => discordPosts.length >= 2, 9000);
+            await wait(2500); // nothing else may follow
+            check('Discord commands: !help lists them, @bot !log sends the log as a file; unknown words and "ss" without ! or @ are ignored',
+                discordPosts.map(post => post.title).join() === 'FFCS Ninja commands,(multipart)' && /!ss/.test(discordPosts[0]?.description),
+                JSON.stringify(discordPosts.map(post => [post.title, post.description])));
+            harness.reply = null;
+            tokenInput.value = '';
+            tokenInput.dispatchEvent(new Event('change'));
+
+            // Getting back to the course category page by VTOP's own pages, told apart by content (their URLs vary):
+            // sign-in → instructions (Start Registration after a countdown) → Progress Info (CAPTCHA, Proceed) → categories.
+            // Sign in is pressed with a real click (background.js TRUSTED_CLICK, here a click at that point), because
+            // Chrome keeps its autofilled username and password from scripts until one
+            discordPosts.length = 0;
+            harness.sent.length = 0;
+            const pageWrapper = document.getElementById('page-wrapper');
+            const pageBefore = pageWrapper.innerHTML;
+            pageWrapper.innerHTML = '<p>Your session has expired!</p>'; // no category page, so auto start can't fire yet
+            const trusted = []; // [x, y] of each real click asked for
+            harness.reply = message => {
+                if (message.type !== 'TRUSTED_CLICK') return undefined;
+                trusted.push([message.x, message.y]);
+                document.elementFromPoint(message.x, message.y)?.click();
+                return { ok: true };
+            };
+            // A fresh sign-in page: VTOP's validateLogin complains in a dialog about an empty box, else the form posts
+            // (and the page goes away). user/pass: what Chrome autofilled ('' = nothing saved)
+            const submitted = [];
+            let signInPage = null;
+            function showSignIn(errorText = '', user = '99XYZ9999', pass = 'mock-password', captcha = '') {
+                signInPage?.remove();
+                signInPage = document.createElement('div');
+                signInPage.innerHTML = `<p id="loginError">${errorText}</p><form id="studLogin"><input type="text" id="username" name="username">` +
+                    '<input type="password" id="password" name="password"><input type="text" id="captchaString" name="captchaString">' +
+                    '<button type="submit" id="loginButton">Sign in</button></form>';
+                document.body.appendChild(signInPage);
+                Object.assign(signInPage.querySelector('#username'), { value: user });
+                Object.assign(signInPage.querySelector('#password'), { value: pass });
+                Object.assign(signInPage.querySelector('#captchaString'), { value: captcha });
+                const form = signInPage.querySelector('form');
+                form.addEventListener('submit', event => {
+                    event.preventDefault();
+                    if (!form.username.value) return showAlert('Enter Username', '');
+                    submitted.push(['username', 'password', 'captchaString'].map(id => form[id].value).join('|'));
+                    signInPage.remove(); // VTOP's next page
+                });
+                return signInPage;
+            }
+            showSignIn();
+            toThisOverlay({ action: 'automationStopped', success: false, reason: 'VTOP signed you out (session expired)' });
+            await wait(700);
+            const waitedForCaptcha = submitted.length === 0 && trusted.length === 0;
+            signInPage.querySelector('#captchaString').value = 'ABC123';
+            await until(() => submitted.length, 3000);
+            check('Sign in: after a sign-out it waits for the CAPTCHA, then presses Sign in with a real click on the button (Chrome\'s autofill posted); auto start waits',
+                waitedForCaptcha && trusted.length === 1 && submitted.join() === '99XYZ9999|mock-password|ABC123' &&
+                harness.local.reloginPending?.tries === 1 && harness.local.autoStart === true && !relayedStart() &&
+                discordPosts[0]?.title === 'Signing in again' && !JSON.stringify(harness.storage).includes('mock-password'),
+                JSON.stringify({ waitedForCaptcha, trusted, submitted, pending: harness.local.reloginPending, autoStart: harness.local.autoStart }));
+            shadow.getElementById('autoStartToggle').checked = false; // this tab's overlay, armed by the sign-out above
+            shadow.getElementById('autoStartToggle').dispatchEvent(new Event('change'));
+
+            // Each case is a fresh page load (a new overlay) with what chrome.storage.local holds at that moment
+            const overlayHtml = await (await fetch('../overlay/overlay.html')).text();
+            async function mountOverlay() {
+                const host = document.createElement('div');
+                document.body.appendChild(host);
+                const root = host.attachShadow({ mode: 'open' });
+                const wrap = document.createElement('div');
+                wrap.className = 'overlay-wrapper';
+                wrap.append(...Array.from(new DOMParser().parseFromString(overlayHtml, 'text/html').body.children).filter(el => el.tagName !== 'SCRIPT'));
+                root.appendChild(wrap);
+                const before = harness.listeners.length;
+                (await import('../overlay/overlay.js')).initOverlay(root);
+                return { host, root, listener: harness.listeners[before] };
+            }
+            function unmount(overlay) {
+                const toggle = overlay.root.getElementById('autoStartToggle');
+                if (toggle.checked) {
+                    toggle.checked = false;
+                    toggle.dispatchEvent(new Event('change'));
+                }
+                overlay.host.remove();
+            }
+            async function signInCase(local, ...page) {
+                Object.assign(harness.local, local);
+                showSignIn(...page);
+                discordPosts.length = 0;
+                submitted.length = 0;
+                trusted.length = 0;
+                return mountOverlay();
+            }
+            const lastPost = title => discordPosts.filter(post => post.title === title).pop()?.description || '';
+
+            // The page comes back with VTOP's answer to a wrong password: no second try (retries could lock the account)
+            const wrongPassword = await signInCase({ autoStart: true, reloginPending: { mode: 'add', why: 'x', tries: 1 } }, 'Invalid Username / Password', undefined, undefined, 'ABC123');
+            await until(() => lastPost('Could not sign in again'), 6000);
+            check('Sign in: stops at a wrong password, disarms auto start and says why on Discord',
+                trusted.length === 0 && !harness.local.reloginPending && harness.local.autoStart === false &&
+                /Invalid Username \/ Password/.test(lastPost('Could not sign in again')),
+                JSON.stringify({ trusted, pending: harness.local.reloginPending, posts: discordPosts.map(post => [post.title, post.description]) }));
+            unmount(wrongPassword);
+
+            const captchaRetry = await signInCase({ autoStart: true, reloginPending: { mode: 'add', why: 'x', tries: 1 } }, 'Invalid Captcha', undefined, undefined, 'QWE456');
+            await until(() => submitted.length, 3000);
+            const retried = submitted.length === 1 && harness.local.reloginPending?.tries === 2;
+            unmount(captchaRetry);
+            const lastTry = await signInCase({ autoStart: true, reloginPending: { mode: 'add', why: 'x', tries: 3 } }, 'Invalid Captcha', undefined, undefined, 'QWE456');
+            await until(() => lastPost('Could not sign in again'), 6000);
+            const gaveUp = trusted.length === 0 && !harness.local.reloginPending && harness.local.autoStart === false &&
+                /3 tries did not get in \(VTOP said "Invalid Captcha"\)/.test(lastPost('Could not sign in again'));
+            unmount(lastTry);
+            check('Sign in: a CAPTCHA complaint is tried again with the try counted; after 3 tries it stops and says why',
+                retried && gaveUp, JSON.stringify({ retried, gaveUp, submitted, pending: harness.local.reloginPending, posts: discordPosts.map(post => post.title) }));
+
+            const armed = await signInCase({ autoStart: true }, '', undefined, undefined, 'QWE456');
+            await until(() => submitted.length, 4000);
+            const armedSignIn = submitted.length === 1 && /Auto start is armed/.test(harness.local.reloginPending?.why || '');
+            unmount(armed);
+            const nothingSaved = await signInCase({ autoStart: true }, '', '', '', 'QWE456');
+            await until(() => lastPost('Could not sign in again'), 4000);
+            const leftAlone = trusted.length === 0 && submitted.length === 0 && harness.local.autoStart === false &&
+                /no saved VTOP password/.test(lastPost('Could not sign in again'));
+            unmount(nothingSaved);
+            check('Sign in: armed auto start on the sign-in page signs in too; with no saved password nothing is pressed and it says why',
+                armedSignIn && leftAlone, JSON.stringify({ armedSignIn, leftAlone, trusted, submitted, posts: discordPosts.map(post => post.description) }));
+
+            // Sign in pressed but the page stays (VTOP's dialog: "Enter Username", what a click that doesn't free Chrome's
+            // autofill would get): stops with VTOP's words instead of waiting forever
+            const stuck = await signInCase({ autoStart: true }, '', '', 'mock-password', 'QWE456');
+            await until(() => lastPost('Could not sign in again'), 20000);
+            const saidStuck = trusted.length === 1 && submitted.length === 0 && harness.local.autoStart === false &&
+                /did not leave the sign-in page \(VTOP said "Enter Username/.test(lastPost('Could not sign in again'));
+            closeAlert();
+            unmount(stuck);
+            check('Sign in: a Sign in that stays on the page (VTOP\'s dialog) stops after 15 s and quotes the dialog',
+                saidStuck, JSON.stringify({ trusted, submitted, posts: discordPosts.map(post => post.description) }));
+            signInPage.remove();
+
+            // Instructions page: Start Registration shows after VTOP's 3 s countdown and is pressed only then
+            pageWrapper.innerHTML = '<div id="dvCountDown">You will be redirected after 1 second(s)...</div>' +
+                '<div id="startButtons" style="display:none"><form id="checkRegistration"><input type="hidden">' +
+                '<button type="submit">Start Registration</button></form></div>';
+            const pressed = [];
+            pageWrapper.querySelector('#checkRegistration').addEventListener('submit', event => { event.preventDefault(); pressed.push('start'); });
+            harness.local.autoStart = true;
+            const instructions = await mountOverlay();
+            await wait(600);
+            const heldDuringCountdown = pressed.length === 0;
+            pageWrapper.querySelector('#startButtons').style.display = '';
+            await until(() => pressed.length, 3000);
+            unmount(instructions);
+            check('Start Registration: armed, it waits for the countdown, then presses it once',
+                heldDuringCountdown && pressed.join() === 'start', JSON.stringify({ heldDuringCountdown, pressed }));
+
+            // Progress Info: its own CAPTCHA, then Proceed
+            pageWrapper.innerHTML = '<form id="conditionProgress"><button type="button" id="refreshCaptchaProcess">↻</button>' +
+                '<input type="text" id="captchaStringProgInfo" name="captchaStringProgInfo"><input type="hidden">' +
+                '<button type="submit">Proceed</button></form>';
+            pressed.length = 0;
+            pageWrapper.querySelector('#conditionProgress').addEventListener('submit', event => {
+                event.preventDefault();
+                pressed.push(pageWrapper.querySelector('#captchaStringProgInfo').value);
+            });
+            harness.local.autoStart = true;
+            const progress = await mountOverlay();
+            await wait(600);
+            const heldForCaptcha = pressed.length === 0;
+            pageWrapper.querySelector('#captchaStringProgInfo').value = 'XYZ789';
+            await until(() => pressed.length, 3000);
+            unmount(progress);
+            check('Progress Info: armed, it waits for its CAPTCHA, then presses Proceed',
+                heldForCaptcha && pressed.join() === 'XYZ789', JSON.stringify({ heldForCaptcha, pressed }));
+
+            // Nothing is pressed on these pages unless auto start is armed
+            pageWrapper.querySelector('#captchaStringProgInfo').value = 'XYZ789';
+            pressed.length = 0;
+            harness.local.autoStart = false;
+            const unarmed = await mountOverlay();
+            await wait(800);
+            unmount(unarmed);
+            check('Progress Info: with auto start off nothing is pressed', pressed.length === 0, JSON.stringify(pressed));
+
+            // A wrong CAPTCHA: VTOP sends Progress Info again with a new CAPTCHA and its "Invalid Captcha" dialog
+            // (vtopreg: swal({ title: errorCaptcha }) on load). OK is pressed and Proceed again once the new one is read,
+            // auto start or not
+            pageWrapper.querySelector('#captchaStringProgInfo').value = '';
+            pressed.length = 0;
+            showAlert('Invalid Captcha', 'Not valid!');
+            const rejected = await mountOverlay();
+            await wait(600);
+            const dismissed = getComputedStyle(document.querySelector('.sweet-alert')).display === 'none';
+            const heldForNewCaptcha = pressed.length === 0;
+            pageWrapper.querySelector('#captchaStringProgInfo').value = 'NEW456';
+            await until(() => pressed.length, 3000);
+            const saidWhy = /Invalid Captcha.*pressing Proceed again/.test(rejected.root.getElementById('activityLog').textContent);
+            unmount(rejected);
+            check('Progress Info: after VTOP\'s "Invalid Captcha" it presses OK, waits for the new CAPTCHA and presses Proceed again, without auto start',
+                dismissed && heldForNewCaptcha && pressed.join() === 'NEW456' && saidWhy && harness.local.autoStart === false,
+                JSON.stringify({ dismissed, heldForNewCaptcha, pressed, saidWhy }));
+
+            // Another dialog there (not about the CAPTCHA) is left to you
+            pressed.length = 0;
+            showAlert('Registration closed', 'Try later');
+            const otherDialog = await mountOverlay();
+            await wait(800);
+            const otherDialogLeft = pressed.length === 0 && getComputedStyle(document.querySelector('.sweet-alert')).display !== 'none';
+            closeAlert();
+            unmount(otherDialog);
+            check('Progress Info: a dialog that is not about the CAPTCHA is left alone (auto start off)', otherDialogLeft, JSON.stringify(pressed));
+
+            // "Your session has expired!" (vtopreg: no form, <a href="/content/">Sign In</a>): Back to sign-in when signed
+            // out follows the link; mid-run it also signs in again. The link here only counts how often it was followed
+            const expiredPage = href => {
+                window.followed = 0;
+                pageWrapper.innerHTML = `<h1>Your session has expired!</h1><ul><li>The session will expire automatically</li></ul>` +
+                    `<a class="buttonClass" href="${href}">Sign In</a>`;
+            };
+            const follow = 'javascript:void(window.followed++)';
+            expiredPage(follow);
+            harness.local.autoStart = false;
+            discordPosts.length = 0;
+            const expired = await mountOverlay();
+            await until(() => window.followed, 3000);
+            const settingOn = expired.root.getElementById('signInAgainToggle').checked;
+            const opened = window.followed === 1 && !harness.local.reloginPending && harness.local.autoStart === false &&
+                /opening its sign-in page/.test(expired.root.getElementById('activityLog').textContent);
+            unmount(expired);
+            check('Signed out page: Back to sign-in (on by default) follows its Sign In link, without signing in or arming anything',
+                settingOn && opened, JSON.stringify({ settingOn, followed: window.followed, pending: harness.local.reloginPending }));
+
+            expiredPage(follow);
+            harness.local.activeRun = { mode: 'add', lastBeat: Date.now() - 4000 };
+            discordPosts.length = 0;
+            const expiredMidRun = await mountOverlay();
+            await until(() => window.followed, 5000);
+            const resumed = window.followed === 1 && /session expired in the middle of the run/.test(harness.local.reloginPending?.why || '') &&
+                harness.local.reloginPending?.mode === 'add' && harness.local.autoStart === true && !harness.local.activeRun &&
+                lastPost('Signing in again') !== '';
+            unmount(expiredMidRun);
+            delete harness.local.reloginPending;
+            check('Signed out page mid-run: it arms auto start to sign in and run again, tells Discord, and the run is not reported as interrupted',
+                resumed, JSON.stringify({ followed: window.followed, pending: harness.local.reloginPending, activeRun: harness.local.activeRun, posts: discordPosts.map(post => post.title) }));
+
+            expiredPage(follow);
+            harness.local.activeRun = { mode: 'add', lastBeat: Date.now() - 4000 };
+            harness.storage.signInAgain = false;
+            const switchedOff = await mountOverlay();
+            await wait(1000);
+            const leftOff = window.followed === 0 && !harness.local.reloginPending && !!harness.local.activeRun;
+            switchedOff.root.getElementById('signInAgainToggle').checked = true;
+            switchedOff.root.getElementById('signInAgainToggle').dispatchEvent(new Event('change'));
+            await wait(100);
+            const savedOn = harness.storage.signInAgain === true;
+            unmount(switchedOff);
+            delete harness.local.activeRun;
+            expiredPage(location.pathname); // a Sign In link back to this same page
+            const loopLink = await mountOverlay();
+            await wait(1000);
+            const noLoop = location.pathname.endsWith('mock-vtop.html') && window.followed === 0;
+            unmount(loopLink);
+            check('Signed out page: with the setting off nothing happens (the run stays for the interrupted notice); the switch saves; a link back to the same page is not followed',
+                leftOff && savedOn && noLoop, JSON.stringify({ leftOff, savedOn, noLoop }));
+
+            // Signed in: the next page says so on Discord, and the run starts once the course category page appears
+            pageWrapper.innerHTML = '<p>Welcome</p>';
+            Object.assign(harness.local, { autoStart: true, reloginPending: { mode: 'add', why: 'VTOP signed you out', tries: 1 } });
+            discordPosts.length = 0;
+            harness.sent.length = 0;
+            const landed = await mountOverlay();
+            await until(() => lastPost('Signed in again'), 6000);
+            const saidSo = harness.local.reloginPending?.signedIn === true && !relayedStart();
+            showCategory();
+            await until(relayedStart, 3000);
+            const restarted = !!relayedStart() && !harness.local.reloginPending;
+            landed.listener({ action: 'automationStopped', success: true }, {}, () => {});
+            unmount(landed);
+            delete harness.local.activeRun;
+            harness.reply = null;
+            check('Sign in: once in, Discord hears it, and START is pressed when the course category page appears (and the sign-in is forgotten)',
+                saidSo && restarted, JSON.stringify({ saidSo, restarted, pending: harness.local.reloginPending, posts: discordPosts.map(post => post.title) }));
+            pageWrapper.innerHTML = pageBefore;
+
+            // START with an empty list: says so, sends nothing
+            const savedPriorities = harness.storage.priorities;
+            harness.storage.priorities = [];
+            harness.sent.length = 0;
+            const empty = await mountOverlay();
+            await wait(300);
+            empty.root.getElementById('startBtn').click();
+            await wait(200);
+            check('START with no priorities: "No priorities configured", nothing sent to the engine',
+                !relayedStart() && /No priorities configured/.test(empty.root.getElementById('activityLog').textContent),
+                empty.root.getElementById('activityLog').textContent.slice(0, 200));
+            unmount(empty);
+            harness.storage.priorities = savedPriorities;
+
+            // The priority dialog: required fields, a preference per priority, renumbering, edit in place, move, delete
+            const editor = await mountOverlay();
+            await wait(300); // the overlay loads its settings before its buttons listen
+            const byId = id => editor.root.getElementById(id);
+            const alertShown = async title => {
+                await wait(100);
+                const shown = byId('confirmModal').classList.contains('show') && byId('confirmTitle').textContent === title;
+                byId('confirmOkBtn').click();
+                await wait(100);
+                return shown;
+            };
+            const count = () => harness.storage.priorities.length;
+            const countBefore = count();
+            byId('addPriorityBtn').click();
+            byId('saveBtn').click();
+            const needsFields = await alertShown('Missing Information');
+            byId('courseCategoryInput').value = ' UC ';
+            byId('courseCodeInput').value = ' hum1021 ';
+            byId('courseTypeSelect').value = 'TH';
+            byId('courseTypeSelect').dispatchEvent(new Event('change'));
+            byId('saveBtn').click();
+            const needsPreference = await alertShown('Missing Preferences');
+            byId('addFacultyBtn').click();
+            byId('addFacultyBtn').click();
+            const items = () => [...editor.root.querySelectorAll('.faculty-slot-item')];
+            items()[1].querySelector('.faculty-rule-select').value = 'contains';
+            byId('saveBtn').click();
+            const needsName = await alertShown('Missing Value') && /preference 2/.test(byId('confirmMessage').textContent);
+            items()[1].querySelector('.faculty-value-input').value = 'ANY';
+            items()[0].querySelector('.faculty-slot-remove').click();
+            const renumbered = items().length === 1 && items()[0].querySelector('.faculty-slot-number').textContent === 'Preference 1';
+            byId('saveBtn').click();
+            await wait(200);
+            const added = harness.storage.priorities[count() - 1];
+            const addedOk = count() === countBefore + 1 && added.courseCategory === 'UC' && added.courseCode === 'HUM1021' &&
+                added.facultySlots.length === 1 && added.facultySlots[0].facultyRule === 'contains' && added.facultySlots[0].facultyValue === 'ANY' &&
+                !byId('priorityModal').classList.contains('show');
+            editor.root.querySelectorAll('.edit-btn')[count() - 1].click();
+            const editLoaded = byId('modalTitle').textContent === 'Edit Priority' && byId('courseCodeInput').value === 'HUM1021' && items().length === 1;
+            byId('courseCodeInput').value = 'hum1022';
+            byId('saveBtn').click();
+            await wait(200);
+            const edited = count() === countBefore + 1 && harness.storage.priorities[count() - 1].courseCode === 'HUM1022';
+            editor.root.querySelectorAll('.move-btn[data-action="up"]')[count() - 1].click();
+            await wait(200);
+            const moved = harness.storage.priorities[count() - 2].courseCode === 'HUM1022' &&
+                editor.root.querySelector('.move-btn[data-action="up"]').disabled;
+            const deleteAt = count() - 2;
+            editor.root.querySelectorAll('.delete-btn')[deleteAt].click();
+            await wait(100);
+            byId('confirmCancelBtn').click();
+            await wait(200);
+            const keptOnCancel = count() === countBefore + 1;
+            editor.root.querySelectorAll('.delete-btn')[deleteAt].click();
+            await wait(100);
+            byId('confirmOkBtn').click();
+            await wait(200);
+            const deleted = count() === countBefore && !harness.storage.priorities.some(priority => priority.courseCode === 'HUM1022');
+            check('Priority dialog: required fields, at least one preference, a name for "contains"; preferences renumber; edit, move and delete work',
+                needsFields && needsPreference && needsName && renumbered && addedOk && editLoaded && edited && moved && keptOnCancel && deleted,
+                JSON.stringify({ needsFields, needsPreference, needsName, renumbered, addedOk, editLoaded, edited, moved, keptOnCancel, deleted }));
+
+            // Delays: above 60 s is saved as 60 s (automator.js clamps the same way)
+            byId('clickDelayInput').value = '999999';
+            byId('clickDelayInput').dispatchEvent(new Event('change'));
+            await wait(200);
+            check('Settings: a delay above 60000 ms is saved as 60000', harness.storage.clickDelayMs === 60000 && byId('clickDelayInput').value === '60000',
+                `stored ${harness.storage.clickDelayMs}, box "${byId('clickDelayInput').value}"`);
+            byId('sniperPerMinuteInput').value = '5000';
+            byId('sniperPerMinuteInput').dispatchEvent(new Event('change'));
+            await wait(200);
+            check('Settings: checks per minute above 1000 is saved as 1000', harness.storage.sniperPerMinute === 1000 && byId('sniperPerMinuteInput').value === '1000',
+                `stored ${harness.storage.sniperPerMinute}, box "${byId('sniperPerMinuteInput').value}"`);
+            unmount(editor);
+
+            // Attendance Reset comes back as it was left, open or closed. On the category page, away from the sign-in
+            // cases: an overlay loaded on a signed-out or signed-in-again page acts on it
+            resetMock();
+            const reopened = [];
+            for (const resetOpen of [true, false]) {
+                harness.local.resetOpen = resetOpen;
+                const overlay = await mountOverlay();
+                await until(() => overlay.root.getElementById('resetToggle').getAttribute('aria-expanded') === String(resetOpen), 2000);
+                reopened.push(!overlay.root.getElementById('resetSection').classList.contains('collapsed'));
+                unmount(overlay);
+            }
+            delete harness.local.resetOpen;
+            check('Attendance Reset: after a page load it is open or closed as it was left', reopened.join() === 'true,false', reopened.join());
+
+            // Attendance reset and VTOP signing you out. Dropped already: signing in again takes that course back (from
+            // the category it was found under), not your priority list. Not dropped yet: it is still yours, nothing restarts
+            harness.local.resetCourses = [{ courseCode: 'BXYZ401L', slot: 'F1+TF1', kind: 'Theory Only', category: 'Discipline Core', faculty: 'ESHA N', canDelete: true }];
+            const dropNotice = { action: 'activityLog', log: { type: 'success', message: 'BXYZ401L dropped. Seat Sniper is taking it back', notify: { kind: 'dropped', courseCode: 'BXYZ401L', category: 'OE' } } };
+            const signedOutStop = { action: 'automationStopped', success: false, reason: 'VTOP signed you out (session expired)' };
+            async function resetRun() {
+                resetMock();
+                const overlay = await mountOverlay();
+                const resetButton = () => overlay.root.querySelector('#resetList button[data-code="BXYZ401L"]');
+                await until(resetButton, 2000); // the overlay loads its stored courses first
+                resetButton()?.click();
+                await wait(50);
+                return overlay;
+            }
+
+            discordPosts.length = 0;
+            const dropped = await resetRun();
+            dropped.listener(dropNotice, {}, () => {});
+            await wait(50);
+            const notedDrop = harness.local.activeRun?.reset?.dropped === true && harness.local.activeRun.reset.priority.courseCategory === 'OE';
+            expiredPage(follow); // VTOP's page under the run when it signs you out; its Sign In link only counts
+            dropped.listener(signedOutStop, {}, () => {});
+            await until(() => window.followed, 5000);
+            const pending = harness.local.reloginPending && { ...harness.local.reloginPending };
+            unmount(dropped); // disarms it, which forgets reloginPending: the next "page" gets it back
+            Object.assign(harness.local, { reloginPending: { ...pending, tries: 1, signedIn: true }, autoStart: true });
+            harness.sent.length = 0;
+            resetMock(); // signed in again, on the course categories
+            const resumedRun = await mountOverlay();
+            await until(relayedStart, 3000);
+            const resumedConfig = relayedStart()?.payload.config;
+            resumedRun.listener({ action: 'automationStopped', success: true, reason: 'finished' }, {}, () => {});
+            unmount(resumedRun);
+            check('Attendance reset: VTOP signs you out after the drop: signing in again takes the dropped course back from where it was found, not your priority list, and drops nothing',
+                notedDrop && pending?.resetPriority?.courseCode === 'BXYZ401L' && resumedConfig?.priorities.length === 1 &&
+                resumedConfig.priorities[0].courseCode === 'BXYZ401L' && resumedConfig.priorities[0].courseCategory === 'OE' &&
+                resumedConfig.priorities[0].facultySlots[0].theorySlotValue === 'F1+TF1' && !resumedConfig.resetCourse && resumedConfig.mode === 'add' &&
+                lastPost('Attendance reset: BXYZ401L') !== '',
+                JSON.stringify({ notedDrop, pending, resumedConfig, posts: discordPosts.map(post => post.title) }));
+
+            discordPosts.length = 0;
+            const notDropped = await resetRun();
+            expiredPage(follow);
+            notDropped.listener(signedOutStop, {}, () => {});
+            await wait(500);
+            const keptCourse = window.followed === 0 && !harness.local.reloginPending && harness.local.autoStart !== true &&
+                /still yours/.test(notDropped.root.getElementById('activityLog').textContent) && lastPost('Attendance reset: BXYZ401L not dropped') !== '';
+            unmount(notDropped);
+            check('Attendance reset: VTOP signs you out before the drop: nothing starts again (not even your priority list) and you hear the course is still yours',
+                keptCourse, JSON.stringify({ followed: window.followed, pending: harness.local.reloginPending, posts: discordPosts.map(post => post.title) }));
+
+            // The same when the page itself turns into "session expired" (the run's note in this browser says what it was)
+            const resetNote = dropped => ({ mode: 'add', lastBeat: Date.now() - 4000,
+                reset: { priority: { courseCode: 'BXYZ401L', courseCategory: 'OE', courseType: 'AUTO', facultySlots: [] }, dropped } });
+            const carried = [];
+            for (const wasDropped of [true, false]) {
+                expiredPage(follow);
+                harness.local.activeRun = resetNote(wasDropped);
+                const page = await mountOverlay();
+                await (wasDropped ? until(() => window.followed, 5000) : wait(800));
+                carried.push(`${window.followed}:${harness.local.reloginPending?.resetPriority?.courseCode || '-'}`);
+                unmount(page);
+                delete harness.local.activeRun;
+            }
+            delete harness.local.resetCourses;
+            check('Attendance reset: on VTOP\'s session expired page, a dropped course is carried into signing in again; one not dropped starts nothing',
+                carried.join() === '1:BXYZ401L,0:-', carried.join());
+
+            // Last, as it stops every overlay's polling: a page whose overlay outlived an extension reload stops asking for
+            // Discord commands (each try would throw)
+            harness.local.discordBotToken = 'fake-token';
+            const orphan = await mountOverlay();
+            const runtimeId = chrome.runtime.id;
+            delete chrome.runtime.id;
+            harness.sent.length = 0;
+            delete harness.local.debugLog;
+            await wait(5600);
+            const asksAfter = harness.sent.filter(m => m.type === 'DISCORD_COMMANDS').length;
+            // On Chrome each storage call would throw "Extension context invalidated" (the debug log is saved 1.5 s
+            // after a line, and the reload warning is a line)
+            const savedAfter = 'debugLog' in harness.local;
+            const told = /reload this page/.test(orphan.root.getElementById('activityLog').textContent);
+            chrome.runtime.id = runtimeId;
+            delete harness.local.discordBotToken;
+            unmount(orphan);
+            check('Extension reloaded: the old page\'s overlay stops polling Discord, says to reload the page and touches no storage',
+                asksAfter === 0 && told && !savedAfter, JSON.stringify({ asksAfter, told, savedAfter }));
+            await chrome.storage.sync.set({ discordEnabled: false });
+            window.fetch = realFetch;
+            host2.remove();
+            host.remove();
+            harness.storage = {};
+
+            const withEmoji = visibleLines.filter(line => /\p{Extended_Pictographic}/u.test(line));
+            check('No emoji in any Live Activity line', visibleLines.length > 0 && withEmoji.length === 0, withEmoji.join(' | '));
+
+            results.push(...timings);
+            document.getElementById('results').textContent = results.join('\n');
+            window.testResults = results;
+        })().catch(error => { // a test that throws ends the page at once, as a FAIL, instead of never finishing
+            results.push(`FAIL  The test page stopped after ${results.length} checks: ${error.stack || error}`);
+            document.getElementById('results').textContent = results.join('\n');
+            window.testResults = results;
+        });
+    </script>
+</body>
+
+</html>

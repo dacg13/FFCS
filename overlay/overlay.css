@@ -1,0 +1,1980 @@
+/* FFCS NINJA - Premium Black & White Theme */
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+.overlay-wrapper {
+    width: 450px;
+    /* Default: the window's full height (the host sits 20px from the top), resizable smaller */
+    height: calc(100vh - 40px);
+    max-height: calc(100vh - 40px);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    background: #000000;
+    position: relative;
+    overflow: hidden;
+    border-radius: 16px;
+    box-shadow: 0 20px 60px rgba(255, 255, 255, 0.15), 0 0 1px rgba(255, 255, 255, 0.3);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    resize: both;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Resize handle */
+.overlay-resize-handle {
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    width: 20px;
+    height: 20px;
+    cursor: nwse-resize;
+    background: linear-gradient(135deg, transparent 0%, transparent 50%, rgba(255, 255, 255, 0.2) 50%, rgba(255, 255, 255, 0.4) 100%);
+    border-bottom-right-radius: 16px;
+    z-index: 10000;
+}
+
+.container {
+    background: #000000;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    width: 100%;
+    overflow-y: auto;
+    overflow-x: hidden; /* overflow-y alone makes it scroll sideways too (a sideways trackpad swipe) */
+    flex: 1;
+    scrollbar-width: none; /* still scrolls with the wheel or trackpad, just no bar */
+}
+
+/* Header */
+.header {
+    background: linear-gradient(135deg, #1a1a1a 0%, #0a0a0a 100%);
+    color: #ffffff;
+    padding: 24px;
+    text-align: center;
+    cursor: move;
+    user-select: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    position: relative;
+    overflow: hidden;
+    width: 100%;
+    flex-shrink: 0;
+}
+
+.header::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: -100%;
+    width: 200%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.05), transparent);
+    animation: shimmer 3s infinite;
+}
+
+@keyframes shimmer {
+    0% {
+        left: -100%;
+    }
+
+    100% {
+        left: 100%;
+    }
+}
+
+/* Header */
+.header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 0;
+}
+
+.header-content {
+    flex: 1;
+}
+
+.header h1 {
+    font-size: 24px;
+    font-weight: 800;
+    margin: 0;
+    background: linear-gradient(135deg, #fff 0%, #a5a5a5 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    letter-spacing: -0.5px;
+}
+
+.subtitle {
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.5);
+    margin: 4px 0 0 0;
+    font-weight: 400;
+}
+
+.settings-btn {
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.6);
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.settings-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+    border-color: rgba(255, 255, 255, 0.2);
+}
+
+/* GitHub Star Link */
+.github-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #ffffff;
+    text-decoration: none;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.3px;
+    transition: opacity 0.2s ease;
+    margin-bottom: 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.4);
+    padding-bottom: 2px;
+}
+
+.github-bar:hover {
+    opacity: 0.5;
+}
+
+.github-bar svg {
+    flex-shrink: 0;
+}
+
+/* Section */
+.section {
+    padding: 24px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    background: #000000;
+}
+
+/* Alternating section backgrounds for visual separation */
+.section:nth-child(odd) {
+    background: #050505;
+}
+
+.section:nth-child(even) {
+    background: #0a0a0a;
+}
+
+.section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 18px;
+}
+
+.section h2 {
+    font-size: 16px;
+    font-weight: 600;
+    color: #ffffff;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+}
+
+/* "Done in 1.29 s" next to Live Activity after a run */
+.run-time {
+    margin-left: 8px;
+    font-size: 12px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.5);
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+/* Activity section styling */
+.section:has(#activityLog) {
+    background: #000000;
+    border-top: 1px solid #00ff00;
+}
+
+/* Priority List */
+.priority-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.priority-item {
+    background: #0a0a0a;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 10px;
+    padding: 18px;
+    cursor: pointer;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.priority-item:hover {
+    border-color: rgba(255, 255, 255, 0.3);
+    background: #121212;
+    transform: translateY(-2px);
+    box-shadow: 0 8px 24px rgba(255, 255, 255, 0.1);
+}
+
+.priority-item.active {
+    border-color: rgba(255, 255, 255, 0.5);
+    background: #1a1a1a;
+    box-shadow: 0 0 20px rgba(255, 255, 255, 0.15);
+}
+
+.priority-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+}
+
+.priority-number {
+    font-weight: 700;
+    color: #ffffff;
+    font-size: 13px;
+    letter-spacing: 1px;
+}
+
+.priority-actions {
+    display: flex;
+    gap: 6px;
+}
+
+.icon-btn-sm {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 14px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    transition: all 0.2s;
+    color: rgba(255, 255, 255, 0.6);
+}
+
+.icon-btn-sm svg {
+    width: 12px;
+    height: 12px;
+}
+
+.icon-btn-sm:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+}
+
+.icon-btn-sm:disabled {
+    opacity: 0.2;
+    cursor: default;
+}
+
+.icon-btn-sm:disabled:hover {
+    background: none;
+    color: rgba(255, 255, 255, 0.6);
+}
+
+.separator {
+    width: 1px;
+    height: 16px;
+    background: rgba(255, 255, 255, 0.1);
+    margin: 0 4px;
+}
+
+.priority-content {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.priority-g.pref-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    background: none;
+    border: none;
+}
+
+.pref-item:not(:last-child)::after {
+    content: '';
+    display: block;
+    width: 1px;
+    height: 12px;
+    background: rgba(255, 255, 255, 0.2);
+    margin-left: 12px;
+}
+
+.pref-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: rgba(255, 255, 255, 0.4);
+    font-weight: 600;
+}
+
+.pref-label::after {
+    content: ':';
+}
+
+.pref-value {
+    color: rgba(255, 255, 255, 0.9);
+    font-weight: 500;
+}
+
+.pref-value .highlight {
+    color: #4CAF50;
+    font-weight: 600;
+}
+
+.priority-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.priority-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.field-label {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.4);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    font-weight: 600;
+}
+
+.field-value {
+    font-size: 14px;
+    color: #ffffff;
+    font-weight: 500;
+}
+
+.field-value.code {
+    font-family: 'Courier New', monospace;
+    letter-spacing: 0.5px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.field-value.type-badge {
+    display: inline-block;
+    background: rgba(255, 255, 255, 0.1);
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    width: fit-content;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.faculty-preferences-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.section-label {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.4);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    font-weight: 600;
+}
+
+.faculty-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.faculty-list>div,
+.pref-row {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.7);
+    padding: 4px 8px;
+    background: rgba(255, 255, 255, 0.03);
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    line-height: 1.3;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 2px;
+}
+
+.pref-item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+}
+
+.pref-item:not(:last-child)::after {
+    content: '|';
+    color: rgba(255, 255, 255, 0.15);
+    margin-left: 4px;
+    font-size: 10px;
+}
+
+.pref-label {
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: rgba(255, 255, 255, 0.3);
+    font-weight: 600;
+}
+
+.pref-label::after {
+    content: ':';
+}
+
+.pref-value {
+    color: rgba(255, 255, 255, 0.8);
+    font-weight: 500;
+}
+
+.pref-value .highlight {
+    color: #4CAF50;
+    font-weight: 600;
+}
+
+/* Icon Buttons */
+.icon-btn {
+    background: #ffffff;
+    color: #000000;
+    border: none;
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 4px 12px rgba(255, 255, 255, 0.2);
+}
+
+.icon-btn:hover {
+    background: #f5f5f5;
+    transform: scale(1.1) rotate(5deg);
+    box-shadow: 0 8px 20px rgba(255, 255, 255, 0.3);
+}
+
+/* Settings Grid */
+.settings-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.toggle-switch {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    cursor: pointer;
+}
+
+.toggle-switch input {
+    display: none;
+}
+
+.slider {
+    position: relative;
+    width: 52px;
+    height: 28px;
+    background: #1a1a1a;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 14px;
+    transition: all 0.3s;
+}
+
+.slider::before {
+    content: "";
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    background: #666666;
+    border-radius: 50%;
+    top: 2px;
+    left: 3px;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.toggle-switch input:checked+.slider {
+    background: #ffffff;
+    border-color: #ffffff;
+}
+
+.toggle-switch input:checked+.slider::before {
+    transform: translateX(24px);
+    background: #000000;
+}
+
+.label {
+    font-size: 14px;
+    color: rgba(255, 255, 255, 0.8);
+    letter-spacing: 0.3px;
+}
+
+/* Mode Toggle */
+.mode-toggle-container {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.mode-toggle {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.mode-toggle input {
+    display: none;
+}
+
+.mode-toggle-track {
+    position: relative;
+    width: 100%;
+    height: 64px;
+    background: #0a0a0a;
+    border: 2px solid rgba(255, 255, 255, 0.3);
+    border-radius: 12px;
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.mode-toggle-slider {
+    position: absolute;
+    width: calc(50% - 4px);
+    height: calc(100% - 4px);
+    background: linear-gradient(135deg, #ffffff 0%, #f0f0f0 100%);
+    border-radius: 10px;
+    top: 2px;
+    left: 2px;
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 4px 20px rgba(255, 255, 255, 0.4);
+}
+
+.mode-toggle input:checked+.mode-toggle-track .mode-toggle-slider {
+    left: calc(50% + 2px);
+}
+
+.mode-labels {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    top: 0;
+    left: 0;
+    pointer-events: none;
+}
+
+.mode-label {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    z-index: 1;
+}
+
+.mode-label-left {
+    color: #000000;
+}
+
+.mode-label-right {
+    color: rgba(255, 255, 255, 0.9);
+}
+
+.mode-toggle input:checked+.mode-toggle-track .mode-label-left {
+    color: rgba(255, 255, 255, 0.9);
+}
+
+.mode-toggle input:checked+.mode-toggle-track .mode-label-right {
+    color: #000000;
+}
+
+#modeDescription {
+    text-align: center;
+    color: rgba(255, 255, 255, 0.6);
+    font-size: 12px;
+}
+
+/* Control Buttons */
+.control-buttons {
+    padding: 24px;
+    display: flex;
+    gap: 12px;
+    background: #0f0f0f;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.btn {
+    flex: 1;
+    padding: 16px;
+    border: none;
+    border-radius: 10px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+}
+
+.btn-primary {
+    background: #ffffff;
+    color: #000000;
+    box-shadow: 0 4px 16px rgba(255, 255, 255, 0.3);
+}
+
+.btn-primary:hover:not(:disabled) {
+    transform: translateY(-3px);
+    box-shadow: 0 8px 24px rgba(255, 255, 255, 0.4);
+    background: #f5f5f5;
+}
+
+.btn-secondary {
+    background: #1a1a1a;
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.btn-secondary:hover:not(:disabled) {
+    background: #252525;
+    transform: translateY(-3px);
+    border-color: rgba(255, 255, 255, 0.4);
+}
+
+.btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    transform: none !important;
+}
+
+/* Activity Log - Terminal Style */
+.activity-log {
+    background: #000000;
+    border: 1px solid #00ff00;
+    border-radius: 6px;
+    padding: 12px;
+    max-height: 180px;
+    overflow-y: auto;
+    font-size: 12px;
+    font-family: 'Courier New', 'Consolas', monospace;
+    box-shadow:
+        0 0 10px rgba(0, 255, 0, 0.2),
+        inset 0 0 20px rgba(0, 255, 0, 0.05);
+    position: relative;
+}
+
+.activity-log::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: repeating-linear-gradient(0deg,
+            rgba(0, 255, 0, 0.03) 0px,
+            rgba(0, 255, 0, 0.03) 1px,
+            transparent 1px,
+            transparent 2px);
+    pointer-events: none;
+    z-index: 1;
+}
+
+.log-entry {
+    padding: 4px 0;
+    border-bottom: none;
+    display: flex;
+    gap: 10px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: #00ff00;
+    text-shadow: 0 0 2px rgba(0, 255, 0, 0.5);
+    position: relative;
+    z-index: 2;
+}
+
+.log-entry:last-child {
+    border-bottom: none;
+}
+
+.log-time {
+    color: #00aa00;
+    font-size: 11px;
+    font-family: monospace;
+    flex-shrink: 0;
+    opacity: 0.8;
+}
+
+.log-message {
+    flex: 1;
+    word-break: break-word;
+}
+
+.log-entry.success {
+    color: #00ff00;
+    background: transparent;
+}
+
+.log-entry.error {
+    color: #ff3333;
+    text-shadow: 0 0 2px rgba(255, 51, 51, 0.5);
+    background: transparent;
+}
+
+.log-entry.warning {
+    color: #ffcc00;
+    text-shadow: 0 0 2px rgba(255, 204, 0, 0.4);
+}
+
+.log-entry.info {
+    color: #00ccff;
+    text-shadow: 0 0 2px rgba(0, 204, 255, 0.5);
+}
+
+/* Footer */
+.footer {
+    margin-top: auto;
+    padding: 18px 24px;
+    text-align: center;
+    background: #050505;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+}
+
+.footer p {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.35);
+    letter-spacing: 0.5px;
+    margin: 0;
+}
+
+/* Modal */
+.modal {
+    display: none;
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.97);
+    backdrop-filter: blur(12px);
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    border-radius: 16px;
+    animation: fadeIn 0.2s ease-in-out;
+}
+
+.modal.active {
+    display: flex;
+}
+
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 1;
+    }
+}
+
+.modal.show {
+    display: flex;
+}
+
+.modal-content {
+    background: linear-gradient(135deg, #0f0f0f 0%, #050505 100%);
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    border-radius: 16px;
+    width: 95%;
+    max-width: 550px;
+    max-height: 90vh;
+    overflow-y: auto;
+    scrollbar-width: none;
+    box-shadow:
+        0 30px 80px rgba(0, 0, 0, 0.9),
+        0 0 0 1px rgba(255, 255, 255, 0.1),
+        inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    animation: slideUp 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.modal-content.modal-sm {
+    max-width: 400px;
+    min-height: auto;
+}
+
+.confirm-message {
+    color: rgba(255, 255, 255, 0.8);
+    font-size: 14px;
+    line-height: 1.6;
+    white-space: pre-line;
+}
+
+@keyframes slideUp {
+    from {
+        transform: translateY(30px);
+        opacity: 0;
+    }
+
+    to {
+        transform: translateY(0);
+        opacity: 1;
+    }
+}
+
+.modal-header {
+    background: linear-gradient(135deg, #1a1a1a 0%, #0a0a0a 100%);
+    color: #ffffff;
+    padding: 24px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 2px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+
+.modal-header h3 {
+    font-size: 18px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+}
+
+.close-btn {
+    background: none;
+    border: none;
+    color: #ffffff;
+    font-size: 24px;
+    cursor: pointer;
+    width: 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    transition: all 0.2s;
+}
+
+.close-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.modal-body {
+    padding: 28px;
+    background: linear-gradient(180deg, #0a0a0a 0%, #050505 100%);
+}
+
+.form-group {
+    margin-bottom: 24px;
+}
+
+.form-group label {
+    display: block;
+    margin-bottom: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #ffffff;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+}
+
+.form-group input,
+.form-group textarea,
+.form-group select {
+    width: 100%;
+    padding: 14px 16px;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    background: #000000;
+    color: #ffffff;
+    border-radius: 8px;
+    font-size: 14px;
+    font-family: inherit;
+    transition: all 0.2s;
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.3);
+}
+
+.form-group input:focus,
+.form-group textarea:focus,
+.form-group select:focus {
+    outline: none;
+    border-color: rgba(255, 255, 255, 0.5);
+    background: #0a0a0a;
+    box-shadow:
+        inset 0 2px 4px rgba(0, 0, 0, 0.3),
+        0 0 0 3px rgba(255, 255, 255, 0.05);
+}
+
+.form-group textarea {
+    resize: vertical;
+}
+
+.help-text {
+    display: block;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.4);
+    margin-top: 6px;
+    font-style: italic;
+}
+
+.faculty-slots-container {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.faculty-slot-item {
+    background: linear-gradient(135deg, #0a0a0a 0%, #000000 100%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    padding: 18px;
+    box-shadow:
+        0 4px 12px rgba(0, 0, 0, 0.4),
+        inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.faculty-slot-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+}
+
+.faculty-slot-number {
+    font-weight: 600;
+    color: #ffffff;
+    font-size: 12px;
+    letter-spacing: 0.5px;
+}
+
+.faculty-slot-remove {
+    background: none;
+    border: none;
+    color: rgba(255, 255, 255, 0.6);
+    cursor: pointer;
+    font-size: 16px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    transition: all 0.2s;
+}
+
+.faculty-slot-remove:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+}
+
+.faculty-slot-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.btn-add-faculty {
+    width: 100%;
+    padding: 14px;
+    background: #0a0a0a;
+    border: 1px dashed rgba(255, 255, 255, 0.3);
+    color: rgba(255, 255, 255, 0.6);
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 500;
+    transition: all 0.2s;
+}
+
+.btn-add-faculty:hover {
+    border-color: rgba(255, 255, 255, 0.6);
+    background: #121212;
+    color: #ffffff;
+}
+
+.modal-footer {
+    padding: 24px;
+    display: flex;
+    gap: 12px;
+    justify-content: flex-end;
+    border-top: 2px solid rgba(255, 255, 255, 0.1);
+    background: linear-gradient(135deg, #0f0f0f 0%, #0a0a0a 100%);
+    box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.empty-state {
+    text-align: center;
+    padding: 48px 24px;
+    color: rgba(255, 255, 255, 0.4);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+}
+
+.empty-state-icon {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.05);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255, 255, 255, 0.2);
+    margin-bottom: 8px;
+}
+
+.empty-state p {
+    font-size: 13px;
+    margin-bottom: 0;
+    line-height: 1.5;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+    width: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: #0a0a0a;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #333333;
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #555555;
+}
+
+/* Green scrollbar for activity log */
+.activity-log::-webkit-scrollbar-thumb {
+    background: #00aa00;
+}
+
+.activity-log::-webkit-scrollbar-thumb:hover {
+    background: #00ff00;
+}
+
+.activity-log::-webkit-scrollbar-track {
+    background: #000000;
+}
+
+/* Button Micro-interactions */
+.btn:active,
+.icon-btn:active,
+.icon-btn-sm:active {
+    transform: scale(0.96);
+}
+
+.btn-primary {
+    background: #ffffff;
+    color: #000000;
+    box-shadow: 0 4px 16px rgba(255, 255, 255, 0.2);
+    position: relative;
+    overflow: hidden;
+}
+
+.btn-primary::after {
+    content: '';
+    position: absolute;
+    top: -50%;
+    left: -50%;
+    width: 200%;
+    height: 200%;
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.8) 0%, transparent 70%);
+    opacity: 0;
+    transform: scale(0.5);
+    transition: opacity 0.3s, transform 0.3s;
+}
+
+.btn-primary:hover::after {
+    opacity: 0.1;
+    transform: scale(1);
+}
+
+/* Priority Card Gradient Border */
+.priority-item {
+    background: #0a0a0a;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 10px;
+    padding: 18px;
+    cursor: pointer;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    position: relative;
+    background-clip: padding-box;
+}
+
+.priority-item::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: -1;
+    margin: -1px;
+    border-radius: 11px;
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.15), rgba(255, 255, 255, 0.02));
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+
+.priority-item:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    border-color: transparent;
+}
+
+.priority-item:hover::before {
+    opacity: 1;
+}
+
+/* Custom Tooltips. Every button with one sits at the panel's right edge: the tooltip opens leftwards from the
+   button's right side, as a centred one would reach past the panel (and let its content scroll sideways) */
+[data-tooltip] {
+    position: relative;
+}
+
+[data-tooltip]::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    bottom: 100%;
+    right: 0;
+    transform: translateY(4px);
+    padding: 4px 8px;
+    background: rgba(255, 255, 255, 0.95);
+    color: #000;
+    font-size: 9px;
+    font-weight: 600;
+    border-radius: 4px;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+    z-index: 100;
+    margin-bottom: 6px;
+}
+
+[data-tooltip]:hover::after {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+/* Clear Button */
+.btn-clear {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.6);
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.2s ease;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+}
+
+.btn-clear:hover {
+    background: rgba(255, 50, 50, 0.1);
+    border-color: rgba(255, 50, 50, 0.3);
+    color: #ff4444;
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(255, 0, 0, 0.1);
+}
+
+.btn-clear:active {
+    transform: translateY(0);
+}
+
+.btn-clear svg {
+    opacity: 0.8;
+}
+
+/* Toggle Switch */
+.switch {
+    position: relative;
+    display: inline-block;
+    width: 52px;
+    height: 28px;
+    flex-shrink: 0;
+}
+
+.switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.switch .slider {
+    position: absolute;
+    cursor: pointer;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: rgba(255, 255, 255, 0.1);
+    transition: .4s;
+    border-radius: 34px;
+}
+
+.switch .slider:before {
+    position: absolute;
+    content: "";
+    height: 20px;
+    width: 20px;
+    left: 4px;
+    bottom: 4px;
+    background-color: white;
+    transition: .4s;
+    border-radius: 50%;
+}
+
+.switch input:checked+.slider {
+    background-color: #2ecc71;
+}
+
+.switch input:checked+.slider:before {
+    transform: translateX(24px);
+}
+
+/* Settings Button - Discord Style */
+.settings-btn:hover {
+    transform: scale(1.1) !important;
+    background: rgba(255, 255, 255, 0.1);
+}
+/* Run results: registered priorities get a green edge, failed ones (clash, full, skipped) glow red */
+.priority-item.priority-registered,
+.priority-item.priority-registered:hover {
+    border-color: rgba(0, 255, 0, 0.45);
+}
+
+.priority-item.priority-failed,
+.priority-item.priority-failed:hover {
+    border-color: #ff3333;
+    background: #140505;
+    animation: failedGlow 1.6s ease-in-out infinite;
+}
+
+@keyframes failedGlow {
+    0%, 100% {
+        box-shadow: 0 0 6px rgba(255, 51, 51, 0.35);
+    }
+    50% {
+        box-shadow: 0 0 20px rgba(255, 51, 51, 0.85);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .priority-item.priority-failed {
+        animation: none;
+        box-shadow: 0 0 14px rgba(255, 51, 51, 0.6);
+    }
+}
+
+.priority-status {
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 10px;
+    word-break: break-word;
+}
+
+.priority-status.registered {
+    color: #00ff00;
+}
+
+.priority-status.failed {
+    color: #ff3333;
+}
+
+/* Unsuccessful registrations list */
+.section.failed-section {
+    background: #0a0202;
+    border-top: 1px solid #ff3333;
+}
+
+.failed-section h2 {
+    color: #ff3333;
+}
+
+.failed-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.failed-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    border: 1px solid rgba(255, 51, 51, 0.5);
+    border-radius: 8px;
+    background: rgba(255, 51, 51, 0.06);
+}
+
+.failed-course {
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 13px;
+}
+
+.failed-reason {
+    color: #ff3333;
+    font-size: 12px;
+    word-break: break-word;
+}
+
+/* Auto start: armed until VTOP's course category page appears */
+.auto-start-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 18px 24px 0;
+    background: #0f0f0f;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.auto-start-row + .control-buttons {
+    border-top: none;
+    padding-top: 16px;
+}
+
+.switch-blue input:checked + .slider {
+    background-color: #3b82f6;
+    border-color: #3b82f6;
+}
+
+/* While armed, the glow runs around the browser window (overlay.js setEdgeGlow); here only the note turns blue */
+.overlay-wrapper.auto-armed #autoStartDesc {
+    color: #7fb0ff;
+}
+
+/* Settings: grouped rows, name and description on the left, control on the right */
+.settings-body {
+    padding: 4px 24px 8px;
+}
+
+.settings-group {
+    padding: 18px 0 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.settings-group:last-child {
+    border-bottom: none;
+}
+
+.settings-group-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.55);
+    margin-bottom: 6px;
+}
+
+.setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 10px 0;
+}
+
+.setting-text {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.setting-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: #ffffff;
+}
+
+.setting-desc {
+    font-size: 12px;
+    line-height: 1.45;
+    color: rgba(255, 255, 255, 0.5);
+}
+
+.setting-desc a {
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.setting-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 0;
+}
+
+.setting-select,
+.ms-field input,
+.setting-field > input,
+.field-with-button input {
+    background: #000000;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: #ffffff;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 13px;
+    padding: 9px 12px;
+}
+
+.setting-select:focus,
+.ms-field input:focus,
+.setting-field > input:focus,
+.field-with-button input:focus {
+    outline: none;
+    border-color: rgba(255, 255, 255, 0.5);
+}
+
+.setting-select {
+    flex-shrink: 0;
+    cursor: pointer;
+}
+
+.ms-field {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.5);
+}
+
+.ms-field input {
+    width: 90px;
+    text-align: right;
+}
+
+/* A text box drawn as dots: a password box would make Chrome offer to save the token as the VTOP password */
+#discordBotTokenInput {
+    -webkit-text-security: disc;
+}
+
+.field-with-button {
+    display: flex;
+    gap: 8px;
+}
+
+.field-with-button input {
+    flex: 1;
+    min-width: 0;
+}
+
+.btn-small {
+    flex-shrink: 0;
+    padding: 0 16px;
+    background: #1a1a1a;
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.btn-small:hover {
+    background: #252525;
+    border-color: rgba(255, 255, 255, 0.4);
+}
+
+.setting-result {
+    font-size: 12px;
+    line-height: 1.45;
+    color: rgba(255, 255, 255, 0.75);
+}
+
+.setting-result:empty {
+    display: none;
+}
+
+.settings-body input:disabled,
+.settings-body select:disabled,
+.switch input:disabled + .slider {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.settings-note {
+    margin-right: auto;
+    align-self: center;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.4);
+}
+
+.btn.btn-done {
+    flex: 0 0 auto;
+    padding: 12px 28px;
+}
+
+/* Slots taken: what the clash check knows, courses you had and courses the run registered */
+.section.taken-section {
+    background: #02060d;
+    border-top: 1px solid rgba(59, 130, 246, 0.6);
+}
+
+.taken-section h2 {
+    color: #7fb0ff;
+}
+
+.taken-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.taken-item {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    border: 1px solid rgba(59, 130, 246, 0.35);
+    border-radius: 8px;
+    background: rgba(59, 130, 246, 0.06);
+}
+
+.taken-slot {
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 13px;
+    font-family: 'Courier New', 'Consolas', monospace;
+}
+
+.taken-course {
+    color: rgba(255, 255, 255, 0.6);
+    font-size: 12px;
+    text-align: right;
+}
+
+.btn-clear.btn-refresh:hover {
+    background: rgba(59, 130, 246, 0.12);
+    border-color: rgba(59, 130, 246, 0.5);
+    color: #7fb0ff;
+    box-shadow: 0 2px 8px rgba(59, 130, 246, 0.15);
+}
+
+.taken-empty {
+    font-size: 12px;
+    line-height: 1.45;
+    color: rgba(255, 255, 255, 0.5);
+}
+
+/* Dialog titles in sentence case (Add Priority, Settings, confirmations) */
+.modal-header {
+    padding: 18px 22px;
+}
+
+.modal-header h3 {
+    font-size: 17px;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+/* Add / edit priority: Course and Preferences groups, small sentence-case labels, compact fields */
+.priority-body {
+    padding: 4px 22px 12px;
+}
+
+.priority-form-group {
+    padding: 18px 0 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.priority-form-group:last-child {
+    border-bottom: none;
+}
+
+.priority-body .settings-group-title {
+    margin-bottom: 12px;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.65);
+}
+
+.priority-body .form-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+.priority-body .form-group {
+    margin-bottom: 14px;
+}
+
+.priority-body .form-group label {
+    margin-bottom: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.9);
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+/* Fields a step lighter than the dialog, with a visible edge, so they stand out from it */
+.priority-body .form-group input,
+.priority-body .form-group select {
+    padding: 11px 12px;
+    font-size: 14px;
+    color: #ffffff;
+    background: #161616;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow: none;
+}
+
+.priority-body .form-group input::placeholder {
+    color: rgba(255, 255, 255, 0.38);
+}
+
+.priority-body .form-group input:focus,
+.priority-body .form-group select:focus {
+    background: #1b1b1b;
+    border-color: rgba(255, 255, 255, 0.65);
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+}
+
+.priority-form-hint {
+    margin: -6px 0 12px;
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.65);
+}
+
+/* One card per preference: the rule on the left, its value beside it when the rule needs one */
+.priority-body .faculty-slots-container {
+    gap: 10px;
+}
+
+.priority-body .faculty-slot-item {
+    padding: 12px 14px 14px;
+    background: #0e0e0e;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: none;
+}
+
+.priority-body .faculty-slot-header {
+    margin-bottom: 10px;
+}
+
+.priority-body .faculty-slot-number {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0;
+    color: #ffffff;
+}
+
+.priority-body .faculty-slot-remove {
+    padding: 2px 8px;
+    font-size: 20px;
+    line-height: 1;
+    color: rgba(255, 255, 255, 0.75);
+}
+
+.priority-body .faculty-slot-fields {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px 10px;
+}
+
+.priority-body .faculty-slot-fields > .form-group {
+    grid-column: 1;
+    margin: 0;
+}
+
+.priority-body .faculty-slot-fields > .faculty-value-group,
+.priority-body .faculty-slot-fields > .theory-slot-value-group,
+.priority-body .faculty-slot-fields > .venue-value-group,
+.priority-body .faculty-slot-fields > .lab-slot-value-group {
+    grid-column: 2;
+}
+
+/* A rule whose value box is hidden ("first available", "any venue") takes the whole row */
+.priority-body .faculty-slot-fields > .form-group:has(+ .form-group[style*="display: none"]) {
+    grid-column: 1 / -1;
+}
+
+.priority-body .btn-add-faculty {
+    padding: 12px;
+    font-size: 13px;
+    margin-bottom: 8px;
+    color: rgba(255, 255, 255, 0.85);
+    border-color: rgba(255, 255, 255, 0.4);
+}
+
+
+/* The priority list takes the free height, so Live Activity and the run panel sit at the bottom */
+.priority-section {
+    flex: 1 0 auto;
+}
+
+/* Auto start and START / PAUSE / STOP: pinned to the bottom of the overlay while a long list scrolls */
+.run-panel {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    background: #0f0f0f;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 -10px 24px rgba(0, 0, 0, 0.55);
+}
+
+.run-panel .auto-start-row {
+    border-top: none;
+}
+
+/* Switches: an iOS-style track with the knob centred in it (overrides the older .slider rules above) */
+.switch {
+    width: 46px;
+    height: 28px;
+}
+
+.switch .slider {
+    position: absolute;
+    inset: 0;
+    width: auto;
+    height: auto;
+    background: #3a3a3c;
+    border: none;
+    border-radius: 999px;
+    transition: background 0.2s ease;
+}
+
+.switch .slider::before {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    bottom: auto;
+    width: 22px;
+    height: 22px;
+    background: #ffffff;
+    border-radius: 50%;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+    transition: transform 0.2s ease;
+}
+
+.switch input:checked + .slider {
+    background: #30d158;
+}
+
+.switch input:checked + .slider::before {
+    transform: translateX(18px);
+}
+
+.switch input:focus-visible + .slider {
+    outline: 2px solid rgba(255, 255, 255, 0.6);
+    outline-offset: 2px;
+}
+
+.switch.switch-blue input:checked + .slider {
+    background: #3b82f6;
+}
+
+.btn-small.btn-wide {
+    padding: 10px 16px;
+    width: 100%;
+}
+
+.button-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.button-row .btn-small {
+    padding: 9px 14px;
+}
+
+/* "Show every step": the engine's detailed lines in Live Activity */
+.log-entry.debug {
+    color: #8a8a8a;
+    text-shadow: none;
+}
+
+/* Attendance Reset: your courses, a RESET each (drops the course, Seat Sniper takes the same class back) */
+.reset-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    cursor: pointer;
+}
+
+.reset-toggle svg {
+    transition: transform 0.15s;
+}
+
+/* Closed: just the title, its chevron pointing right */
+#resetSection.collapsed .reset-toggle svg {
+    transform: rotate(-90deg);
+}
+
+#resetSection.collapsed .section-header {
+    margin-bottom: 0;
+}
+
+#resetSection.collapsed #refreshResetBtn,
+#resetSection.collapsed #resetList {
+    display: none;
+}
+
+.reset-item {
+    align-items: center;
+}
+
+.reset-item .taken-course {
+    flex: 1;
+}
+
+.reset-btn {
+    flex: 0 0 auto;
+    padding: 4px 10px;
+    border: 1px solid rgba(245, 158, 11, 0.5);
+    border-radius: 6px;
+    background: rgba(245, 158, 11, 0.08);
+    color: #fbbf24;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    cursor: pointer;
+}
+
+.reset-btn:hover:not(:disabled) {
+    background: rgba(245, 158, 11, 0.18);
+}
+
+.reset-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+/* Settings as a full panel: title and Done stay put, the groups scroll between them. Each group is a card of rows */
+#settingsModal .modal-content {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: none;
+    border-radius: 16px;
+    background: #000000;
+    box-shadow: none;
+}
+
+#settingsModal .modal-header,
+#settingsModal .modal-footer {
+    flex-shrink: 0;
+    background: #0a0a0a;
+    box-shadow: none;
+    border-color: rgba(255, 255, 255, 0.08);
+    border-width: 1px;
+}
+
+#settingsModal .modal-footer {
+    padding: 14px 22px;
+}
+
+#settingsModal .settings-body {
+    flex: 1;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+    padding: 4px 16px 20px;
+    background: #000000;
+}
+
+#settingsModal .settings-group {
+    padding: 18px 0 0;
+    border-bottom: none;
+}
+
+#settingsModal .settings-group-title {
+    margin: 0 4px 8px;
+    color: rgba(255, 255, 255, 0.45);
+}
+
+.settings-card {
+    padding: 0 14px;
+    background: #0c0c0c;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+}
+
+.settings-card > * + * {
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+#settingsModal .setting-row,
+#settingsModal .setting-field {
+    padding: 12px 0;
+}
+
+#settingsModal .setting-name {
+    font-size: 13.5px;
+}
+
+#settingsModal .setting-desc {
+    color: rgba(255, 255, 255, 0.45);
+}
+
+#settingsModal .switch {
+    flex-shrink: 0;
+}
+
+/* The two screenshot buttons side by side */
+#settingsModal .button-row .btn-wide {
+    flex: 1;
+    width: auto;
+}
+
+/* Gmail account, and the webhook, screenshots and bot token: shown only while their group's switch is on */
+.settings-group:has(#gmailOtpToggle:not(:checked)) .needs-on,
+.settings-group:has(#discordEnabledToggle:not(:checked)) .needs-on {
+    display: none;
+}

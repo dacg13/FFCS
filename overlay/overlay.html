@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="popup.css">
+</head>
+
+<body>
+    <div class="container">
+        <!-- Header -->
+        <header class="header">
+            <div class="header-content">
+                <h1>FFCS NINJA</h1>
+                <p class="subtitle">modern problems require modern solutions</p>
+            </div>
+            <button class="icon-btn settings-btn" id="settingsBtn" data-tooltip="Settings">
+                <!-- Gear icon -->
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+                    <circle cx="12" cy="12" r="3" />
+                    <path
+                        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                </svg>
+            </button>
+        </header>
+
+        <!-- Automation Mode -->
+        <div class="section">
+            <div class="mode-toggle-container">
+                <label class="mode-toggle">
+                    <input type="checkbox" id="modeToggle">
+                    <div class="mode-toggle-track">
+                        <div class="mode-toggle-slider"></div>
+                        <div class="mode-labels">
+                            <span class="mode-label mode-label-left">FFCS MODE</span>
+                            <span class="mode-label mode-label-right">SEAT SNIPER</span>
+                        </div>
+                    </div>
+                </label>
+                <small class="help-text" id="modeDescription">
+                    FFCS Mode: Priority-based registration • Seat Sniper: Continuously monitors for open seats
+                </small>
+            </div>
+        </div>
+
+        <!-- Priority List: takes the free height, so the run panel sits at the bottom -->
+        <div class="section priority-section">
+            <div class="section-header">
+                <h2>Priority Configuration</h2>
+                <button class="icon-btn" id="addPriorityBtn" data-tooltip="Add New Priority">
+                    +
+                </button>
+            </div>
+
+            <div class="priority-list" id="priorityList">
+                <!-- Priorities will be dynamically added here -->
+            </div>
+        </div>
+
+        <!-- Unsuccessful registrations of the last run (shown only when there are any) -->
+        <div class="section failed-section" id="failedSection" style="display: none;">
+            <div class="section-header">
+                <h2 id="failedTitle">Unsuccessful Registrations</h2>
+                <button class="btn-clear" id="clearResultsBtn" data-tooltip="Clear results and highlights">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="3 6 5 6 21 6"></polyline>
+                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                    </svg>
+                    <span>CLEAR</span>
+                </button>
+            </div>
+            <div class="failed-list" id="failedList"></div>
+        </div>
+
+        <!-- Shown while "Skip slots that clash" is on: your slots (View / Modify) and the ones runs registered -->
+        <div class="section taken-section" id="takenSection" style="display: none;">
+            <div class="section-header">
+                <h2 id="takenTitle">Slots Taken</h2>
+                <button class="btn-clear btn-refresh" id="refreshTakenBtn" data-tooltip="Read your slots from View / Modify now">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="23 4 23 10 17 10"></polyline>
+                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                    </svg>
+                    <span>REFRESH</span>
+                </button>
+            </div>
+            <div class="taken-list" id="takenList"></div>
+        </div>
+
+        <!-- Seat Sniper: drop a registered course and take the same class straight back (VTOP restarts its attendance) -->
+        <div class="section taken-section collapsed" id="resetSection" style="display: none;">
+            <div class="section-header">
+                <h2><button class="reset-toggle" id="resetToggle" type="button" aria-expanded="false" aria-controls="resetList">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="6 9 12 15 18 9"></polyline>
+                    </svg>
+                    Attendance Reset
+                </button></h2>
+                <button class="btn-clear btn-refresh" id="refreshResetBtn" data-tooltip="Read your courses from View / Modify now">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="23 4 23 10 17 10"></polyline>
+                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                    </svg>
+                    <span>REFRESH</span>
+                </button>
+            </div>
+            <div class="taken-list" id="resetList"></div>
+        </div>
+
+        <!-- Live Activity -->
+        <div class="section" id="activitySection" style="display: none;">
+            <div class="section-header">
+                <h2>Live Activity <span class="run-time" id="runTime"></span></h2>
+                <button class="btn-clear" id="clearActivityBtn" data-tooltip="Clear log and results">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="3 6 5 6 21 6"></polyline>
+                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                    </svg>
+                    <span>CLEAR</span>
+                </button>
+            </div>
+            <div class="activity-log" id="activityLog">
+                <!-- Activity items will be added here -->
+            </div>
+        </div>
+
+        <!-- Run panel: always at the bottom of the overlay, even while a long priority list scrolls -->
+        <div class="run-panel">
+            <!-- Auto start: waits for VTOP's course category page, then presses START once -->
+            <div class="auto-start-row">
+                <div class="setting-text">
+                    <label class="setting-name" for="autoStartToggle">Auto start</label>
+                    <span class="setting-desc" id="autoStartDesc"></span>
+                </div>
+                <label class="switch switch-blue">
+                    <input type="checkbox" id="autoStartToggle">
+                    <span class="slider"></span>
+                </label>
+            </div>
+
+            <!-- Control Buttons -->
+            <div class="control-buttons">
+                <button class="btn btn-primary" id="startBtn">
+                    START
+                </button>
+                <button class="btn btn-secondary" id="pauseBtn" disabled>
+                    PAUSE
+                </button>
+                <button class="btn btn-secondary" id="stopBtn" disabled>
+                    STOP
+                </button>
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <a href="https://github.com/ffcsninja/ffcsninja" target="_blank" class="github-bar">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                    <path
+                        d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
+                </svg>
+                <span>Star on GitHub</span>
+            </a>
+            <p>FFCS NINJA • Built for depressed vitians</p>
+        </footer>
+    </div>
+
+    <!-- Modal for Adding/Editing Priority -->
+    <div class="modal" id="priorityModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="modalTitle">Add Priority</h3>
+                <button class="close-btn" id="closeModal">×</button>
+            </div>
+            <div class="modal-body priority-body">
+                <section class="priority-form-group">
+                    <h4 class="settings-group-title">Course</h4>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="courseCodeInput">Code</label>
+                            <input type="text" id="courseCodeInput" placeholder="CSE1011" style="text-transform: uppercase;">
+                        </div>
+                        <div class="form-group">
+                            <label for="courseCategoryInput">Category</label>
+                            <input type="text" id="courseCategoryInput" placeholder="Programme Core or PC">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="courseTypeSelect">Type</label>
+                        <select id="courseTypeSelect">
+                            <option value="">Select type...</option>
+                            <option value="AUTO">Auto - detect from VTOP</option>
+                            <option value="ETL">ETL - Embedded Theory Lab</option>
+                            <option value="ETP">ETP - Embedded Theory Project</option>
+                            <option value="TH">TH - Theory Only</option>
+                            <option value="LO">LO - Lab Only</option>
+                            <option value="ELP">ELP - Embedded Lecture Project</option>
+                            <option value="SS">SS - Soft Skill</option>
+                            <option value="TH+LO">TH+LO - Theory + Lab pair (B.Tech)</option>
+                        </select>
+                    </div>
+                </section>
+
+                <section class="priority-form-group">
+                    <h4 class="settings-group-title">Faculty and slot preferences</h4>
+                    <p class="setting-desc priority-form-hint">Tried in order: the first open slot that fits a preference is taken.</p>
+                    <div class="faculty-slots-container" id="facultySlotsContainer">
+                        <!-- Faculty slots will be added here -->
+                    </div>
+                    <button type="button" class="btn btn-add-faculty" id="addFacultyBtn">
+                        + Add faculty preference
+                    </button>
+                </section>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="cancelBtn">Cancel</button>
+                <button class="btn btn-primary" id="saveBtn">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <!-- Everything saves as it changes; run settings are sent with START and locked during a run -->
+    <div class="modal" id="settingsModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Settings</h3>
+                <button class="close-btn" id="closeSettingsModal">×</button>
+            </div>
+            <div class="modal-body settings-body">
+                <section class="settings-group">
+                    <h4 class="settings-group-title">Run</h4>
+                    <div class="settings-card">
+                        <div class="setting-row">
+                            <div class="setting-text">
+                                <label class="setting-name" for="stopOnFailureToggle">Stop after an unsuccessful priority</label>
+                                <span class="setting-desc">FFCS Mode ends at the first course that isn't registered.</span>
+                            </div>
+                            <label class="switch">
+                                <input type="checkbox" id="stopOnFailureToggle">
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-text">
+                                <label class="setting-name" for="sniperOrderSelect">Seat Sniper order</label>
+                                <span class="setting-desc" id="sniperOrderDesc"></span>
+                            </div>
+                            <select class="setting-select" id="sniperOrderSelect">
+                                <option value="one">Priority 1 first</option>
+                                <option value="loop">Loop all</option>
+                            </select>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-text">
+                                <label class="setting-name" for="skipClashesToggle">Skip slots that clash</label>
+                                <span class="setting-desc">Reads your slots from View / Modify at START and never tries a
+                                    slot already taken. ETL and theory + lab pairs need both slots free.</span>
+                            </div>
+                            <label class="switch">
+                                <input type="checkbox" id="skipClashesToggle">
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-text">
+                                <label class="setting-name" for="signInAgainToggle">Back to sign-in when signed out</label>
+                                <span class="setting-desc">On VTOP's "session has expired" page, or any page with only a
+                                    Sign In button, opens the sign-in page. In the middle of a run it also turns on Auto
+                                    start, which signs in with Chrome's saved password and starts the run again.</span>
+                            </div>
+                            <label class="switch">
+                                <input type="checkbox" id="signInAgainToggle">
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="settings-group">
+                    <h4 class="settings-group-title">Speed</h4>
+                    <div class="settings-card">
+                        <div class="setting-row">
+                            <div class="setting-text">
+                                <label class="setting-name" for="clickDelayInput">Gap between clicks</label>
+                                <span class="setting-desc">Waits this long before every click. 0 is fastest.</span>
+                            </div>
+                            <div class="ms-field">
+                                <input type="number" id="clickDelayInput" min="0" max="60000" step="50">
+                                <span>ms</span>
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-text">
+                                <label class="setting-name" for="registrationDelayInput">Pause after each registration</label>
+                                <span class="setting-desc">Waits this long after every Register, before going on.</span>
+                            </div>
+                            <div class="ms-field">
+                                <input type="number" id="registrationDelayInput" min="0" max="60000" step="100">
+                                <span>ms</span>
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-text">
+                                <label class="setting-name" for="sniperWaitInput">Seat Sniper: wait between checks</label>
+                                <span class="setting-desc">Waits this long after each check before the next. 0 checks again at once.</span>
+                            </div>
+                            <div class="ms-field">
+                                <input type="number" id="sniperWaitInput" min="0" max="60000" step="100">
+                                <span>ms</span>
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-text">
+                                <label class="setting-name" for="sniperPerMinuteInput">Seat Sniper: checks per minute</label>
+                                <span class="setting-desc">At most this many checks a minute, evenly spaced. 0 is no limit.</span>
+                            </div>
+                            <div class="ms-field">
+                                <input type="number" id="sniperPerMinuteInput" min="0" max="1000" step="10">
+                                <span>/ min</span>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="settings-group">
+                    <h4 class="settings-group-title">Gmail OTP</h4>
+                    <div class="settings-card">
+                        <div class="setting-row">
+                            <div class="setting-text">
+                                <label class="setting-name" for="gmailOtpToggle">Fill delete / modify OTP from Gmail</label>
+                                <span class="setting-desc">You still press Confirm or Update. Keep the inbox open in a
+                                    tab, with Conversation view off.</span>
+                            </div>
+                            <label class="switch">
+                                <input type="checkbox" id="gmailOtpToggle">
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                        <div class="setting-field needs-on">
+                            <label class="setting-name" for="gmailOtpAccountInput">Gmail account</label>
+                            <div class="field-with-button">
+                                <input type="text" id="gmailOtpAccountInput" placeholder="yourname@vitstudent.ac.in">
+                                <button class="btn-small" id="gmailOtpTestBtn">Check</button>
+                            </div>
+                            <span class="setting-desc">Only needed when several Google accounts are signed in.</span>
+                            <span class="setting-result" id="gmailOtpTestResult"></span>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="settings-group">
+                    <h4 class="settings-group-title">Discord</h4>
+                    <div class="settings-card">
+                        <div class="setting-row">
+                            <div class="setting-text">
+                                <label class="setting-name" for="discordEnabledToggle">Notifications</label>
+                                <span class="setting-desc">Follow a run on your phone.
+                                    <a href="https://www.youtube.com/watch?v=fKksxz2Gdnc" target="_blank">Setup guide</a></span>
+                            </div>
+                            <label class="switch">
+                                <input type="checkbox" id="discordEnabledToggle">
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                        <div class="setting-field needs-on">
+                            <label class="setting-name" for="discordWebhookInput">Webhook URL</label>
+                            <div class="field-with-button">
+                                <input type="text" id="discordWebhookInput" placeholder="https://discord.com/api/webhooks/...">
+                                <button class="btn-small" id="testWebhookBtn">Test</button>
+                            </div>
+                            <span class="setting-result" id="discordTestResult"></span>
+                        </div>
+                        <div class="setting-row needs-on">
+                            <div class="setting-text">
+                                <label class="setting-name" for="discordScreenshotsToggle">Screenshots with messages</label>
+                                <span class="setting-desc">A screenshot of VTOP with registrations, failures, warnings and
+                                    stops. Press Allow screenshots once so Chrome doesn't flash its debugging bar with each.</span>
+                            </div>
+                            <label class="switch">
+                                <input type="checkbox" id="discordScreenshotsToggle">
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                        <div class="setting-field needs-on">
+                            <div class="button-row">
+                                <button class="btn-small btn-wide" id="allowScreenshotsBtn">Allow screenshots</button>
+                                <button class="btn-small btn-wide" id="sendScreenshotBtn">Send a screenshot now</button>
+                            </div>
+                            <span class="setting-desc">Sending one is also Alt+Shift+S on the VTOP page (Option+Shift+S on
+                                Mac; change it at chrome://extensions/shortcuts).</span>
+                            <span class="setting-result" id="sendScreenshotResult"></span>
+                        </div>
+                        <div class="setting-field needs-on">
+                            <label class="setting-name" for="discordBotTokenInput">Bot token, for commands from Discord</label>
+                            <input type="text" id="discordBotTokenInput" placeholder="Optional" autocomplete="off" spellcheck="false">
+                            <span class="setting-desc">In the webhook's channel, type !ss for a screenshot, !status or !log,
+                                or mention the bot (@bot ss). Needs a Discord bot in that channel that can read messages,
+                                see docs/settings.md. Kept on this computer only.</span>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="settings-group">
+                    <h4 class="settings-group-title">Debug</h4>
+                    <div class="settings-card">
+                        <div class="setting-row">
+                            <div class="setting-text">
+                                <label class="setting-name" for="debugStepsToggle">Show every step in Live Activity</label>
+                                <span class="setting-desc">Clicks, page loads, scans and page snapshots, in grey.</span>
+                            </div>
+                            <label class="switch">
+                                <input type="checkbox" id="debugStepsToggle">
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                        <div class="setting-field">
+                            <span class="setting-name">Debug log</span>
+                            <span class="setting-desc">Every step of your last runs, with what VTOP showed when something
+                                failed. Kept in this browser, also across page reloads.</span>
+                            <div class="button-row">
+                                <button class="btn-small" id="copyDebugBtn">Copy</button>
+                                <button class="btn-small" id="downloadDebugBtn">Download</button>
+                                <button class="btn-small" id="sendDebugBtn">Send to Discord</button>
+                                <button class="btn-small" id="clearDebugBtn">Clear</button>
+                            </div>
+                            <span class="setting-result" id="debugResult"></span>
+                        </div>
+                    </div>
+                </section>
+            </div>
+            <div class="modal-footer">
+                <span class="settings-note">Changes save automatically</span>
+                <button class="btn btn-primary btn-done" id="saveSettingsBtn">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Custom Confirmation Modal -->
+    <div class="modal" id="confirmModal">
+        <div class="modal-content modal-sm">
+            <div class="modal-header">
+                <h3 id="confirmTitle">Confirm Action</h3>
+                <button class="close-btn" id="closeConfirmModal">×</button>
+            </div>
+            <div class="modal-body">
+                <p id="confirmMessage" class="confirm-message"></p>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="confirmCancelBtn">Cancel</button>
+                <button class="btn btn-primary" id="confirmOkBtn">OK</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="discord-service.js"></script>
+    <script src="overlay.js"></script>
+    <script src="popup.js"></script>
+</body>
+
+</html>
