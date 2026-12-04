@@ -22,7 +22,7 @@ const SELECTORS = {
     // View / Modify's Delete, then VTOP's "Do you want to delete above mentioned course ?" Yes, then the emailed code
     deleteButton: '[onclick*="processDeleteCourseRegistration"]',
     deleteYesButton: '[onclick*="processDeleteOTPCourseRegistration"]',
-    otpBox: '#mailOTP',
+    otpBox: '#mailOTP:not([type="hidden"])',
 
     // Page 3: Registration
     theoryRadio: 'input[name="classnbr1"]',
@@ -174,9 +174,11 @@ const failedLoads = () => Number(document.documentElement.dataset.ffcsAjaxFailed
  * VTOP can also answer with a dialog instead of the page (e.g. Proceed on a course: "Registration under grade
  * improvement is not permitted now."): its OK is pressed and the step fails with VTOP's words at once
  */
-async function clickAndWait(element, done, what) {
+async function clickAndWait(element, done, what, { settleUnknownMs = 0, ignoreSamePageUnknown = false } = {}) {
     // Landed on an unknown page with nothing loading: fail now (FFCS goes Home and resumes) instead of timing out
-    const unknownPage = () => detectCurrentPage() === PAGE_TYPES.UNKNOWN && !document.querySelector(SELECTORS.blockUI);
+    const unknownPage = () => detectCurrentPage() === PAGE_TYPES.UNKNOWN &&
+        !document.querySelector(SELECTORS.blockUI) &&
+        (!ignoreSamePageUnknown || !element.isConnected);
 
     for (let attempt = 1; ; attempt++) {
         await closeLeftoverDialog(); // so a dialog seen below is this click's answer
@@ -186,6 +188,11 @@ async function clickAndWait(element, done, what) {
         instantClick(element);
         await waitUntil(() => done() || unknownPage() || failed() || !!findVisibleDialog());
         if (done()) return;
+
+        if (settleUnknownMs && unknownPage() && !failed() && !findVisibleDialog()) {
+            await waitUntil(() => done() || failed() || !!findVisibleDialog(), settleUnknownMs);
+            if (done()) return;
+        }
 
         const dialog = findVisibleDialog();
         if (dialog) {
@@ -978,6 +985,27 @@ const visibleDialogText = () => {
 // VTOP's Confirm; Cancel's function name starts the same ("...RegistrationRirect")
 const deleteConfirmButton = () => Array.from(document.querySelectorAll('button'))
     .find(button => /processDeleteConfirmationCourseRegistration\s*\(/.test(button.getAttribute('onclick') || ''));
+// Delete confirmation's Yes button: OTP-enabled VTOP uses processDeleteOTPCourseRegistration;
+// non-OTP VTOP (e.g. vtopregcc) shows "Do you want to delete above mentioned course ?" with a Yes button/link
+function findDeleteYesButton() {
+    const otpYes = document.querySelector(SELECTORS.deleteYesButton);
+    if (otpYes) return otpYes;
+    if (document.querySelector(SELECTORS.otpBox)) return null;
+    const roots = [document.getElementById('page-wrapper'), document.body].filter(Boolean);
+    for (const page of roots) {
+        if (!/do you want to delete/i.test(page.textContent || '')) continue;
+        const directConfirm = page.querySelector('button[onclick*="processDeleteConfirmationCourseRegistration("], a[onclick*="processDeleteConfirmationCourseRegistration("]');
+        if (directConfirm && directConfirm.getClientRects().length) return directConfirm;
+        const found = Array.from(page.querySelectorAll('button, input[type="button"], input[type="submit"], a, span.btn, span.w3-btn, [role="button"], [onclick]'))
+            .find(el => {
+                if (el.closest(SELECTORS.alertBox) || !el.getClientRects().length) return false;
+                const label = (el.tagName === 'INPUT' ? el.value : el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+                return /^[^\w]*yes$/i.test(label);
+            });
+        if (found) return found;
+    }
+    return null;
+}
 // Codes of the courses in the open course list
 const listedCodes = () => Array.from(document.querySelectorAll(SELECTORS.courseTable),
     row => (row.querySelector('td')?.textContent.split('-')[0] || '').trim().toUpperCase());
@@ -1043,33 +1071,42 @@ async function dropForReset({ courseCode, category }) {
         button.setAttribute('data-parameter1', courseId);
         stateData.proceeds.set(priority, { button, type: ownRow?.at(-1) });
     }
-    await clickAndWait(deleteOf(), () => !!document.querySelector(SELECTORS.deleteYesButton), 'delete page');
+    await clickAndWait(deleteOf(), () => !!findDeleteYesButton(), 'delete page', { ignoreSamePageUnknown: true, settleUnknownMs: 1500 });
     // Never another course: VTOP's delete page has to name this one
-    if (!document.getElementById('page-wrapper')?.textContent.toUpperCase().includes(code)) {
+    const hasCourseCode = el => (el?.textContent || '').toUpperCase().includes(code);
+    if (!hasCourseCode(document.getElementById('page-wrapper')) && !hasCourseCode(document.body)) {
         throw new Error(`VTOP's delete page does not name ${code}`);
     }
-    await clickAndWait(document.querySelector(SELECTORS.deleteYesButton), () => !!document.querySelector(SELECTORS.otpBox), 'OTP page');
+    const yesBtn = findDeleteYesButton();
+    await clickAndWait(
+        yesBtn,
+        () => !!document.querySelector(SELECTORS.otpBox) || /successfully\s*deleted|deleted\s*successfully/i.test(visibleDialogText()),
+        'delete confirmation',
+        { ignoreSamePageUnknown: true, settleUnknownMs: 1500 }
+    );
 
-    document.addEventListener('keydown', confirmOnEnter, true);
-    document.querySelector(SELECTORS.otpBox).focus();
-    logActivity(`Type or paste the code VTOP emailed (or let Gmail fill it), then press Enter: ${code} is dropped and Seat Sniper takes it back`, 'warning');
-    try {
-        let said = '';
-        for (;;) {
-            const answered = await waitUntil(() => {
+    if (document.querySelector(SELECTORS.otpBox)) {
+        document.addEventListener('keydown', confirmOnEnter, true);
+        document.querySelector(SELECTORS.otpBox).focus();
+        logActivity(`Type or paste the code VTOP emailed (or let Gmail fill it), then press Enter: ${code} is dropped and Seat Sniper takes it back`, 'warning');
+        try {
+            let said = '';
+            for (;;) {
+                const answered = await waitUntil(() => {
+                    const text = visibleDialogText();
+                    return /successfully deleted/i.test(text) || !document.querySelector(SELECTORS.otpBox) || (text && text !== said);
+                }, OTP_WAIT_MS);
+                if (!answered) throw new Error(`no code entered in ${OTP_WAIT_MS / 60000} minutes`);
                 const text = visibleDialogText();
-                return /successfully deleted/i.test(text) || !document.querySelector(SELECTORS.otpBox) || (text && text !== said);
-            }, OTP_WAIT_MS);
-            if (!answered) throw new Error(`no code entered in ${OTP_WAIT_MS / 60000} minutes`);
-            const text = visibleDialogText();
-            if (/successfully deleted/i.test(text)) break;
-            // The OTP page is gone without VTOP's "deleted": Cancel, or VTOP turned the code down
-            if (!document.querySelector(SELECTORS.otpBox)) throw new Error(text ? `VTOP said "${text}"` : 'the delete was cancelled on VTOP');
-            said = text; // e.g. "Enter E-Mail OTP & it should be 5 charaters.": still on the page, you can try again
-            logActivity(`VTOP says: ${text}`, 'warning');
+                if (/successfully deleted/i.test(text)) break;
+                // The OTP page is gone without VTOP's "deleted": Cancel, or VTOP turned the code down
+                if (!document.querySelector(SELECTORS.otpBox)) throw new Error(text ? `VTOP said "${text}"` : 'the delete was cancelled on VTOP');
+                said = text; // e.g. "Enter E-Mail OTP & it should be 5 charaters.": still on the page, you can try again
+                logActivity(`VTOP says: ${text}`, 'warning');
+            }
+        } finally {
+            document.removeEventListener('keydown', confirmOnEnter, true);
         }
-    } finally {
-        document.removeEventListener('keydown', confirmOnEnter, true);
     }
     await waitAndClickSweetAlertOk(3000);
     logActivity(`${code} dropped. Seat Sniper is taking it back`, 'success', null,

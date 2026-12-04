@@ -249,7 +249,7 @@
         function resetMock(overrides = {}) {
             Object.assign(mock, {
                 category: null, courseId: null, opens: {}, registerCalls: 0, requests: [],
-                registered: {}, loSeats: () => 2, onAlertClose: null, fail: {}, error: {}, unknown: {}, expired: {}, failed: [], compAutoHome: false, viewModifyNeedsClick: false,
+                registered: {}, loSeats: () => 2, onAlertClose: null, fail: {}, error: {}, unknown: {}, expired: {}, failed: [], compAutoHome: false, viewModifyNeedsClick: false, deleteNoOtp: false,
                 categories: CATEGORIES, opened: [], courseOption: {}, proceedAs: {}, // category values opened, course option registered with
                 timetable: [] // courses registered before, outside COURSES: [{ code, slot }]
             }, overrides);
@@ -430,8 +430,11 @@
                     <td><input type="text" class="form-control" name="mailOTP" id="mailOTP" maxlength="5"></td></tr></tbody></table>
                     <button type="button" onclick="javascript: processDeleteConfirmationCourseRegistration()">Confirm</button>
                     <button type="button" onclick="javascript: processDeleteConfirmationCourseRegistrationRirect()">Cancel</button>`
-                : `<h4>Do you want to delete above mentioned course ?</h4>
-                    <button type="button" onclick="javascript: processDeleteOTPCourseRegistration()">Yes</button>
+                : `${mock.deleteNoOtp ? '<input type="hidden" name="mailOTP" id="mailOTP" value="A0A0A0">' : ''}
+                    <h4>Do you want to delete above mentioned course ?</h4>
+                    ${mock.deleteNoOtp
+                        ? `<button type="button" class="btn-success w3-btn w3-btn-green w3-round-large" data-parameter1="${code}" onclick="javascript: processDeleteConfirmationCourseRegistration(this.getAttribute('data-parameter1'), this)">✔Yes</button>`
+                        : `<button type="button" onclick="javascript: processDeleteOTPCourseRegistration()">Yes</button>`}
                     <button type="button" onclick="javascript: processDeleteConfirmationCourseRegistrationRirect()">No</button>`}</form>`;
         }
         // Like vtopreg, Delete carries the course id that the course's Proceed button carries
@@ -443,7 +446,7 @@
         }
         function processDeleteOTPCourseRegistration() { ajax(() => render(deletePageHtml(mock.deleting, true)), 'deleteOtp'); }
         function processDeleteConfirmationCourseRegistration() {
-            if (document.getElementById('mailOTP').value.length < 5) return showAlert('Enter E-Mail OTP & it should be 5 charaters.', '');
+            if (!mock.deleteNoOtp && document.getElementById('mailOTP').value.length < 5) return showAlert('Enter E-Mail OTP & it should be 5 charaters.', '');
             ajax(() => {
                 delete mock.registered[mock.deleting];
                 mock.timetable = mock.timetable.filter(row => row.code !== mock.deleting);
@@ -1296,6 +1299,25 @@
                 check('Reset: a theory + lab pair comes back with the same theory and lab class; its own lab half is no clash',
                     stop.reason === 'finished' && mock.registered.BECE204L === 'T8+L23' && mock.registerCalls === 1 && !logs('clashes').length,
                     `${stop.reason}, registered ${JSON.stringify(mock.registered)}, ${logs('clash').map(m => m.log.message).join(' | ')}`);
+            });
+
+            await scenario('Attendance reset: direct Yes confirmation without OTP (vtopregcc)', async () => {
+                resetMock({ deleteNoOtp: true, registered: { CSI2006: 'T2+L2' } });
+                const stopped = waitForStop();
+                send('startAddMode', {
+                    skipClashes: true,
+                    resetCourse: { courseCode: 'CSI2006', category: 'Discipline Core' },
+                    priorities: [{
+                        courseCategory: 'Discipline Core', courseCode: 'CSI2006', courseType: 'AUTO',
+                        facultySlots: [{ facultyRule: 'contains', facultyValue: 'KUMAR R', theorySlotRule: 'specific', theorySlotValue: 'B1', labSlotRule: 'specific', labSlotValue: 'L31+L32' }]
+                    }]
+                });
+                const stop = await stopped;
+                check('Reset without OTP: clicks Yes, dismisses OK, and takes the same class back',
+                    stop.reason === 'finished' && mock.registered.CSI2006 === 'T2+L2' && mock.registerCalls === 1 &&
+                    mock.requests.includes('deleteConfirm') && !mock.requests.includes('deleteOtp') &&
+                    logs('CSI2006 dropped. Seat Sniper is taking it back').length === 1,
+                    `${stop.reason}, requests ${mock.requests.join(',')}, registered ${JSON.stringify(mock.registered)}`);
             });
 
             await scenario('TH+LO pair', async () => {

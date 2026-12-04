@@ -80,7 +80,7 @@
     }
 
     // ---- VTOP page ----
-    const OTP_INPUTS = '#DeleteConfirmation #mailOTP, #ModifySlot #mailOTP';
+    const OTP_INPUTS = '#DeleteConfirmation #mailOTP:not([type="hidden"]), #ModifySlot #mailOTP:not([type="hidden"])';
     const POLL_MS = 1000;
     // Without an open Gmail tab only the feed is left, which hides newer OTPs behind older unread ones;
     // if nothing turns up for this long, suggest opening Gmail
