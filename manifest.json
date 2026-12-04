@@ -1,0 +1,102 @@
+{
+  "manifest_version": 3,
+  "name": "FFCS NINJA",
+  "version": "2.5.0",
+  "description": "FFCS course registration automation with CAPTCHA solving",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "permissions": [
+    "storage",
+    "activeTab",
+    "declarativeNetRequestWithHostAccess",
+    "debugger"
+  ],
+  "commands": {
+    "send-screenshot": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Send a screenshot of this VTOP tab to Discord"
+    }
+  },
+  "host_permissions": [
+    "*://vtop.vit.ac.in/*",
+    "*://*.vit.ac.in/*",
+    "*://vtopreg.vit.ac.in/*",
+    "*://localhost/*",
+    "*://127.0.0.1/*",
+    "https://mail.google.com/*",
+    "https://discord.com/*",
+    "https://discordapp.com/*"
+  ],
+  "optional_host_permissions": [
+    "<all_urls>"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "overlay/overlay.html",
+        "overlay/overlay.css",
+        "overlay/overlay.js",
+        "overlay/discord-service.js"
+      ],
+      "matches": [
+        "*://*.vit.ac.in/*",
+        "*://localhost/*",
+        "*://127.0.0.1/*"
+      ]
+    }
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "*://vtop.vit.ac.in/*",
+        "*://*.vit.ac.in/*",
+        "*://vtopreg.vit.ac.in/*",
+        "*://localhost/*",
+        "*://127.0.0.1/*"
+      ],
+      "js": [
+        "captcha/bitmaps.js",
+        "captcha/solver.js",
+        "scripts/automator.js",
+        "scripts/content.js",
+        "scripts/overlay-injector.js",
+        "scripts/gmail-otp.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://vtop.vit.ac.in/*",
+        "*://*.vit.ac.in/*",
+        "*://vtopreg.vit.ac.in/*",
+        "*://localhost/*",
+        "*://127.0.0.1/*"
+      ],
+      "js": ["scripts/vtop-requests.js"],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://mail.google.com/*"],
+      "js": ["scripts/gmail-otp.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
