@@ -15,13 +15,13 @@ FFCS Ninja is not on the Chrome Web Store. You load it straight from the source 
 1. Download the code:
 
    ```bash
-   git clone https://github.com/ffcsninja/ffcsninja.git
+   git clone https://github.com/dacg13/FFCS.git
    ```
 
    Or download the ZIP from GitHub and unzip it.
 2. Open `chrome://extensions`.
 3. Turn on **Developer mode** (top right).
-4. Click **Load unpacked** and pick the `ffcsninja` folder (the one that contains `manifest.json`).
+4. Click **Load unpacked** and pick the `FFCS` folder (the one that contains `manifest.json`).
 5. Pin the extension: click the puzzle-piece icon in the toolbar and pin **FFCS NINJA**.
 
 ### Updating

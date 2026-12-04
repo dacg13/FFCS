@@ -60,7 +60,7 @@ const discordChannel = { webhook: '', id: '', guild: '', after: '' };
 // Discord refuses a bot token sent with a browser's User-Agent (403, code 40333 "internal network error") and fetch
 // cannot change that header, so a rule does, for this service worker's own requests only
 chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [1], addRules: [{ id: 1,
-    action: { type: 'modifyHeaders', requestHeaders: [{ header: 'user-agent', operation: 'set', value: 'DiscordBot (https://github.com/ffcsninja/ffcsninja, 2.5.0)' }] },
+    action: { type: 'modifyHeaders', requestHeaders: [{ header: 'user-agent', operation: 'set', value: 'DiscordBot (https://github.com/dacg13/FFCS, 2.5.0)' }] },
     condition: { urlFilter: '|https://discord.com/api/', tabIds: [chrome.tabs.TAB_ID_NONE], initiatorDomains: [chrome.runtime.id] } }] });
 async function discordCommands({ token, webhook }) {
     if (discordChannel.webhook !== webhook) {

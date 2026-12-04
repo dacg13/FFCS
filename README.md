@@ -62,7 +62,7 @@ It runs entirely in your browser, on VTOP's own pages, by clicking VTOP's own bu
 
 ## Install
 
-1. Download the code: `git clone https://github.com/ffcsninja/ffcsninja.git`, or download the ZIP from GitHub and unzip it.
+1. Download the code: `git clone https://github.com/dacg13/FFCS.git`, or download the ZIP from GitHub and unzip it.
 2. Open `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and select the folder that contains `manifest.json`.
 4. Pin **FFCS NINJA** to the toolbar.
@@ -126,7 +126,7 @@ Details and examples: [Configuring priorities](docs/priorities.md).
 ## Project structure
 
 ```
-ffcsninja/
+FFCS/
 ├── manifest.json              Extension configuration (Manifest V3)
 ├── background.js              Service worker: icon toggle, message relay, Gmail lookups
 ├── captcha/
@@ -175,6 +175,11 @@ The authors are **not responsible** for failed registrations, missed courses, ac
 ## License
 
 [Apache License 2.0](LICENSE).
+
+Based on [FFCS Ninja](https://github.com/ffcsninja/ffcsninja) (see [NOTICE](NOTICE)). Modified in this repository (`dacg13/FFCS`):
+- `scripts/automator.js`, `scripts/gmail-otp.js`, `test/mock-vtop.html`: support direct non-OTP Attendance Reset confirmation on VTOP campuses without email OTP.
+- `icons/`: updated extension icons.
+- `overlay/overlay.html`, `background.js`, `README.md`, `docs/getting-started.md`: updated repository links.
 
 You can use, change and share this code, including in your own projects, as long as you give credit. Anything you publish that is based on it must:
 
